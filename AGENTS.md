@@ -1,0 +1,8 @@
+# Raíces · Instrucciones de trabajo
+
+- Lee [el encargo funcional y técnico](docs/Raices-prompt.md) y el [README](README.md) antes de editar. [La guía de arranque](docs/Raices-preparacion.md) documenta el entorno Windows.
+- Destino de GitHub: delalunacol-arch/app_alvarez. Inspecciona la rama y los cambios locales. Amplía el Flutter existente. Conserva las migraciones ya aplicadas y agrega nuevas para los cambios en PostgreSQL, RLS y Storage.
+- En el PC del propietario, Flutter está en `D:\Herramientas\flutter` y el IDE Android Studio en `D:\Herramientas\Android Studio`. Usa PowerShell y los SDK disponibles. Comprueba Node.js 20 o posterior y el motor Docker para las pruebas de BD. En otros entornos detecta sus herramientas equivalentes.
+- Prueba con identidades y comprobantes ficticios en Supabase local. La configuración pública del proyecto alojado `app_alvarez` está en `config/hosted.json` y Git la ignora. La referencia del proyecto es `wxmgnnivvuujfhwdpveh`. Las migraciones remotas y los pushes que puedan activar un despliegue requieren revisar el destino y contar con autorización.
+- Aplica los permisos en backend. Los miembros internos leen la economía del hogar y registran movimientos. El administrador puede corregirlos, anularlos y generar reportes oficiales. Los invitados externos participan en actividades compartidas. Bolsillo privado y mensajes directos se protegen por propietario o participantes.
+- Implementa y prueba cada fase por sus puntos de entrada reales. Ejecuta `npm test`, `flutter analyze`, `flutter test` y las compilaciones para las plataformas disponibles. Registra en el README la fase probada y qué depende de un SDK, dispositivo o credencial. Continúa con las comprobaciones independientes cuando una falle.
