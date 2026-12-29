@@ -1,0 +1,26 @@
+name: Probar Supabase local
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['supabase/**', 'scripts/test-supabase.mjs', '.github/workflows/supabase.yml']
+permissions:
+  contents: read
+jobs:
+  local:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Iniciar servicios desechables
+        run: npx --yes supabase@3.8.0 start > /dev/null
+      - name: Comprobar RLS en PostgreSQL
+        run: docker exec -i supabase_db_app_alvarez psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres < supabase/tests/access.sql > /dev/null
+      - name: Probar Auth y PostgREST
+        run: node scripts/test-supabase.mjs
+      - name: Apagar la instancia de prueba
+        if: always()
+        run: npx --yes supabase@3.8.0 stop --no-backup
