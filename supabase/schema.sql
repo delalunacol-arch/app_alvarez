@@ -921,3 +921,320 @@ create function public.finish_cleanup(p_id uuid,p_path text) returns void langua
 revoke all on function public.cleanup_candidates(boolean),public.finish_cleanup(uuid,text) from public,anon,authenticated;
 grant execute on function public.cleanup_candidates(boolean),public.finish_cleanup(uuid,text) to service_role;
 commit;
+
+-- 20261230000100_family_access.sql
+begin;
+drop trigger enforce_admin on public.family_memberships;
+drop trigger raices_owner_auth on auth.users;
+create or replace function raices_private.create_profile() returns trigger language plpgsql security definer set search_path='' as $$
+begin
+ insert into public.profiles(user_id,display_name) values(new.id,nullif(left(btrim(to_jsonb(new)->'raw_user_meta_data'->>'display_name'),80),''))
+ on conflict (user_id) do nothing;
+ return new;
+end;$$;
+create function public.create_family_with_admin(p_name text) returns uuid
+language plpgsql security definer set search_path='' as $$
+declare home uuid;
+begin
+  if auth.uid() is null then raise insufficient_privilege;end if;
+  insert into public.families(name) values(btrim(p_name)) returning id into home;
+  insert into public.family_memberships(family_id,user_id,role) values(home,auth.uid(),'admin');
+  insert into public.membership_audit(family_id,user_id,actor_id,new_role) values(home,auth.uid(),auth.uid(),'admin');
+  insert into raices_private.group_codes(family_id) values(home);
+  return home;
+end;
+$$;
+
+
+revoke all on function public.create_family_with_admin(text) from public,anon;
+grant execute on function public.create_family_with_admin(text) to authenticated;
+create or replace function public.new_family(p_name text) returns uuid language sql security invoker set search_path='' as $$
+ select public.create_family_with_admin(p_name)
+$$;
+create or replace function public.redeem_household_invitation(p_token text) returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare
+  caller uuid := auth.uid();
+  recipient text;
+  inv raices_private.family_invitations%rowtype;
+begin
+  select lower(email) into recipient from auth.users
+    where id=caller for update;
+  if recipient is null then
+    raise exception using errcode='42501',message='Inicia sesión con correo.';
+  end if;
+  select * into inv from raices_private.family_invitations
+    where token_digest=sha256(convert_to(lower(btrim(p_token)),'UTF8'))
+      and recipient_email=recipient;
+  if not found then
+    raise exception using errcode='22023',message='Código no válido para esta cuenta.';
+  end if;
+  perform 1 from public.families where id=inv.family_id for update;
+  select * into strict inv from raices_private.family_invitations where id=inv.id for update;
+  if inv.redeemed_by=caller and exists (
+    select 1 from public.membership_requests where invitation_id=inv.id and status='pendiente'
+  ) then return inv.family_id; end if;
+  if inv.revoked_at is not null or inv.redeemed_at is not null or inv.expires_at<=clock_timestamp() then
+    raise exception using errcode='22023',message='El código ya se usó, venció o fue revocado.';
+  end if;
+  if not exists (select 1 from public.family_memberships where family_id=inv.family_id
+      and user_id=inv.issued_by and role='admin' and revoked_at is null) then
+    raise exception using errcode='42501',message='Pide una nueva invitación al administrador.';
+  end if;
+  if exists (select 1 from public.family_memberships where user_id=caller and role<>'admin' and revoked_at is null)
+    or exists (select 1 from public.membership_requests where user_id=caller and status='pendiente') then
+    raise exception using errcode='23505',message='Ya tienes un hogar o una solicitud pendiente.';
+  end if;
+  insert into public.membership_requests(invitation_id,family_id,user_id,email,role)
+    values(inv.id,inv.family_id,caller,recipient,inv.role);
+  update raices_private.family_invitations set redeemed_by=caller,redeemed_at=clock_timestamp() where id=inv.id;
+  return inv.family_id;
+end;
+$$;
+
+
+create or replace function public.decide_membership_request(p_request_id uuid,p_decision text)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  req public.membership_requests%rowtype;
+  actor uuid := auth.uid();
+  current_email text;
+begin
+  select * into req from public.membership_requests where id=p_request_id;
+  if actor is null or not found or p_decision is null or not (
+    (p_decision='cancelada' and actor=req.user_id) or
+    (p_decision in ('aprobada','rechazada') and actor<>req.user_id
+      and public.current_household_role(req.family_id) is not distinct from 'admin')
+  ) then
+    raise exception using errcode='42501',message='No puedes resolver esta solicitud.';
+  end if;
+  -- Conserva el orden de bloqueo del canje y vuelve a validar al decisor.
+  select lower(email) into current_email from auth.users
+    where id=req.user_id for update;
+  perform 1 from public.families where id=req.family_id for update;
+  if p_decision<>'cancelada' and public.current_household_role(req.family_id) is distinct from 'admin' then
+    raise exception using errcode='42501',message='Ya no administras este hogar.';
+  end if;
+  select * into strict req from public.membership_requests where id=p_request_id for update;
+  if req.status<>'pendiente' then
+    if req.status=p_decision and req.decided_by=actor then return; end if;
+    raise exception using errcode='22023',message='La solicitud ya fue resuelta. Actualiza el panel.';
+  end if;
+  if p_decision='aprobada' then
+    if exists(select from public.family_memberships where family_id=req.family_id and user_id=req.user_id and revoked_at is null) then raise exception 'Ya pertenece a este hogar';end if;
+    if current_email is distinct from req.email then
+      raise exception using errcode='22023',message='El correo cambió. Rechaza la solicitud y emite otra invitación.';
+    end if;
+    if exists (select 1 from public.family_memberships where user_id=req.user_id and role<>'admin' and revoked_at is null) then
+      raise exception using errcode='23505',message='La persona ya pertenece a un hogar.';
+    end if;
+    insert into public.family_memberships(family_id,user_id,role)
+      values(req.family_id,req.user_id,req.role)
+      on conflict(family_id,user_id) do update set role=excluded.role,joined_at=clock_timestamp(),revoked_at=null;
+    insert into public.membership_audit(family_id,user_id,actor_id,new_role)
+      values(req.family_id,req.user_id,actor,req.role);
+  end if;
+  update public.membership_requests set status=p_decision,decided_by=actor,decided_at=clock_timestamp()
+    where id=req.id;
+end;
+$$;
+
+
+create or replace function public.request_household_access(p_token text) returns uuid
+language plpgsql security definer set search_path='' as $$
+declare
+  token text := upper(regexp_replace(p_token,'[[:space:]-]','','g'));
+  home uuid;
+  recipient text;
+  issuer uuid;
+  ticket uuid;
+begin
+  if length(token)<>16 then return public.redeem_household_invitation(p_token); end if;
+  select lower(email) into recipient from auth.users where id=auth.uid() for update;
+  if recipient is null then raise exception using errcode='42501',message='Inicia sesión con correo.'; end if;
+  select f.id into home from public.families f join raices_private.group_codes g on g.family_id=f.id
+    where g.code=token for update of f;
+  if home is null or not exists(select 1 from raices_private.group_codes where code=token and family_id=home) then
+    raise exception using errcode='22023',message='Código familiar incorrecto o reemplazado.';
+  end if;
+  if exists(select 1 from public.membership_requests where user_id=auth.uid() and family_id=home and status='pendiente') then
+    return home;
+  end if;
+  if exists(select 1 from public.family_memberships where user_id=auth.uid() and role<>'admin' and revoked_at is null)
+    or exists(select 1 from public.membership_requests where user_id=auth.uid() and status='pendiente') then
+    raise exception using errcode='23505',message='Ya tienes un hogar o una solicitud pendiente.';
+  end if;
+  select user_id into issuer from public.family_memberships where family_id=home and role='admin' and revoked_at is null order by joined_at limit 1;
+  if public.current_household_role(home) is not null then raise exception 'Ya perteneces a esta familia';end if;
+  insert into raices_private.family_invitations(family_id,recipient_email,token_digest,role,issued_by,expires_at,redeemed_by,redeemed_at)
+    values(home,recipient,sha256(convert_to(gen_random_uuid()::text,'UTF8')),'familiar_principal',issuer,now(),auth.uid(),now())
+    returning id into ticket;
+  insert into public.membership_requests(invitation_id,family_id,user_id,email,role)
+    values(ticket,home,auth.uid(),recipient,'familiar_principal');
+  return home;
+end;
+$$;
+
+
+create or replace function raices_private.deliver_alarm() returns trigger language plpgsql security definer set search_path='' as $$begin
+ insert into public.alarm_recipients(alarm_id,user_id) select new.id,user_id from public.family_memberships
+ where family_id=new.family_id and revoked_at is null and user_id<>new.sender_id and (new.target_scope='todos' or new.target_user_id=user_id or (new.target_scope='familia_principal' and role in ('admin','familiar_principal')));
+ if not found then raise exception 'Necesitas otro integrante activo que pueda recibir esta alarma.';end if;
+ insert into public.notifications(family_id,recipient_id,sender_id,kind) select new.family_id,user_id,new.sender_id,'alarma' from public.alarm_recipients where alarm_id=new.id;
+ return new;end;$$;
+
+alter table public.monthly_archives add column report_day date;
+create or replace function public.month_backed_up(p_family uuid,p_month date) returns boolean language sql stable security definer set search_path='' as $$
+select public.current_household_role(p_family) in ('admin','familiar_principal') and exists(
+ select from public.monthly_archives a where a.family_id=p_family and a.period=p_month and a.format='PDF' and a.report_day is null
+ and a.images=(select count(*) from public.receipts r where r.path is not null and r.family_id=p_family and r.id in (
+ select id from public.household_movements where family_id=p_family and day>=p_month and day<p_month+interval '1 month' union all
+ select id from public.event_contributions where family_id=p_family and day>=p_month and day<p_month+interval '1 month'))
+ and a.revision=coalesce((select revision from raices_private.period_revisions where family_id=p_family and period=p_month),0));$$;
+
+create function public.confirm_day_archive(p_family uuid,p_day date,p_revision bigint,p_format text,p_images int) returns void
+language plpgsql security definer set search_path='' as $$
+declare m date:=date_trunc('month',p_day)::date;
+begin
+ if public.current_household_role(p_family) is distinct from 'admin' or public.report_revision(p_family,m) is distinct from p_revision then raise exception 'El informe cambió';end if;
+ insert into public.monthly_archives(family_id,period,report_day,format,images,revision) values(p_family,m,p_day,p_format,p_images,p_revision);
+end;$$;
+revoke all on function public.confirm_day_archive(uuid,date,bigint,text,int) from public,anon;
+grant execute on function public.confirm_day_archive(uuid,date,bigint,text,int) to authenticated;
+alter type public.personal_transaction_kind add value if not exists 'transferencia';
+commit;
+
+-- 20261230000200_personal_finance.sql
+begin;
+create table public.personal_accounts (
+ id uuid primary key default gen_random_uuid(), user_id uuid not null default auth.uid() references auth.users on delete cascade, unique(user_id,id),
+ name text not null check(length(trim(name)) between 1 and 100), unique(user_id,name), kind text not null, opening bigint not null default 0
+);
+create table public.personal_categories (
+ id uuid primary key default gen_random_uuid(), user_id uuid not null default auth.uid() references auth.users on delete cascade, unique(user_id,id),
+ name text not null check(length(trim(name)) between 1 and 100), unique(user_id,name),icon text not null default 'Casa',color text not null default 'Bosque',archived boolean not null default false
+);
+create table public.personal_budgets (
+ id uuid primary key default gen_random_uuid(), user_id uuid not null default auth.uid() references auth.users on delete cascade, unique(user_id,id),
+ period date not null,category_id uuid not null,amount bigint not null check(amount>0), unique(user_id,period,category_id),
+ foreign key(user_id,category_id) references public.personal_categories(user_id,id)
+);
+create table public.personal_recurring_payments (
+ id uuid primary key default gen_random_uuid(), user_id uuid not null default auth.uid() references auth.users on delete cascade, unique(user_id,id),
+ name text not null check(length(trim(name)) between 1 and 100),amount bigint not null check(amount>0),account_id uuid not null,
+ foreign key(user_id,account_id) references public.personal_accounts(user_id,id),frequency text not null check(frequency in ('Semanal','Quincenal','Mensual','Anual')),due date not null,notice_days integer not null check(notice_days between 0 and 365)
+);
+create table public.personal_goals (
+ id uuid primary key default gen_random_uuid(), user_id uuid not null default auth.uid() references auth.users on delete cascade, unique(user_id,id),
+ name text not null check(length(trim(name)) between 1 and 100),amount bigint not null check(amount>0),saved bigint not null default 0 check(saved>=0),due date not null
+);
+create table public.personal_debts (
+ id uuid primary key default gen_random_uuid(), user_id uuid not null default auth.uid() references auth.users on delete cascade, unique(user_id,id),
+ name text not null check(length(trim(name)) between 1 and 100),amount bigint not null check(amount>=0),installment bigint not null check(installment>0),rate numeric(10,4) not null check(rate>=0),rate_kind text not null,terms int not null check(terms>0),cutoff date not null,due date not null
+);
+create table public.personal_ious (
+ id uuid primary key default gen_random_uuid(), user_id uuid not null default auth.uid() references auth.users on delete cascade, unique(user_id,id),
+ name text not null check(length(trim(name)) between 1 and 100),concept text not null,kind text not null check(kind in ('Cobrar','Pagar')),original bigint not null check(original>0),amount bigint not null check(amount between 0 and original),due date not null,status text generated always as (case when amount=0 then 'saldada' when amount=original then 'pendiente' else 'parcial' end) stored
+);
+create table public.personal_preferences (
+ id uuid primary key default gen_random_uuid(), user_id uuid not null default auth.uid() references auth.users on delete cascade, unique(user_id,id),
+ unique(user_id), reserve_percent integer not null check(reserve_percent between 0 and 100)
+);
+create table public.split_expenses (
+ id uuid primary key default gen_random_uuid(), user_id uuid not null default auth.uid() references auth.users on delete cascade, unique(user_id,id),
+ name text not null check(length(trim(name)) between 1 and 100),payer text not null,amount bigint not null check(amount>0),mode text not null,created_at timestamptz not null default now()
+);
+create table public.split_shares (
+ id uuid primary key default gen_random_uuid(), user_id uuid not null default auth.uid() references auth.users on delete cascade, unique(user_id,id),
+ expense_id uuid not null,
+ foreign key(user_id,expense_id) references public.split_expenses(user_id,id) on delete cascade,person text not null,amount bigint not null check(amount>=0),paid boolean not null default false,unique(expense_id,person)
+);
+do $$declare t text;begin
+ foreach t in array array['personal_accounts','personal_categories','personal_budgets','personal_recurring_payments','personal_goals','personal_debts','personal_ious','personal_preferences','split_expenses','split_shares'] loop
+  execute format('alter table public.%I enable row level security',t);
+  execute format('revoke all on public.%I from public,anon,authenticated',t);
+  execute format('grant select,insert,update on public.%I to authenticated',t);
+  execute format('create policy owner_only on public.%I for all to authenticated using(user_id=(select auth.uid())) with check(user_id=(select auth.uid()))',t);
+ end loop;
+end;$$;
+
+alter table public.personal_transactions
+ add column account_id uuid,add column destination_account_id uuid,add column category_id uuid,
+ add column notes text,add column receipt_path text,add column transfer_reference text,
+ add foreign key(user_id,account_id) references public.personal_accounts(user_id,id),
+ add foreign key(user_id,destination_account_id) references public.personal_accounts(user_id,id),
+ add foreign key(user_id,category_id) references public.personal_categories(user_id,id),
+ add constraint transfer_pair check ((kind='transferencia' and account_id is not null and destination_account_id is not null and account_id<>destination_account_id)
+ or (kind<>'transferencia' and destination_account_id is null)),
+ add constraint private_path check(receipt_path is null or split_part(receipt_path,'/',1)=user_id::text);
+grant insert(account_id,destination_account_id,category_id,notes,receipt_path,transfer_reference) on public.personal_transactions to authenticated;
+insert into public.personal_accounts(user_id,name,kind) select user_id,'Efectivo','Efectivo' from public.profiles;
+update public.personal_transactions t set account_id=a.id from public.personal_accounts a where a.user_id=t.user_id;
+create function raices_private.open_wallet() returns trigger language plpgsql security definer set search_path='' as $$
+begin insert into public.personal_accounts(user_id,name,kind) values(new.user_id,'Efectivo','Efectivo');return new;end;$$;
+create trigger wallet_on_signup after insert on public.profiles for each row execute function raices_private.open_wallet();
+create function raices_private.default_cash() returns trigger language plpgsql security definer set search_path='' as $$
+begin if new.account_id is null then select id into new.account_id from public.personal_accounts where user_id=new.user_id and kind='Efectivo' order by name limit 1;end if;return new;end;$$;
+create trigger default_cash before insert on public.personal_transactions for each row execute function raices_private.default_cash();
+revoke all on function raices_private.open_wallet(),raices_private.default_cash() from public,anon,authenticated;
+insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types) values('raices-personal','raices-personal',false,358400,array['image/jpeg']);
+create policy private_upload on storage.objects for insert to authenticated with check(bucket_id='raices-personal' and split_part(name,'/',1)=auth.uid()::text);
+create policy private_download on storage.objects for select to authenticated using(bucket_id='raices-personal' and split_part(name,'/',1)=auth.uid()::text);
+
+-- La operación y su contrapartida se confirman juntas y una sola vez.
+create function public.wallet_payment(p_id uuid,p_source text,p_expected text,p_operation uuid,p_account uuid,p_amount bigint,p_path text default null)
+returns void language plpgsql security invoker set search_path='' as $$
+declare title text; direction public.personal_transaction_kind:='gasto';begin
+ if exists(select from public.personal_transactions where user_id=auth.uid() and operation_id=p_operation) then return;end if;
+ case p_source
+ when 'recurrente' then
+ update public.personal_recurring_payments set due=(due+case frequency when 'Semanal' then interval '7 days' when 'Quincenal' then interval '15 days' when 'Anual' then interval '1 year' else interval '1 month' end)::date
+ where id=p_id and due=p_expected::date and amount=p_amount returning name into title;
+ when 'deuda' then update public.personal_debts set amount=amount-p_amount where id=p_id and amount=p_expected::bigint returning name into title;
+ when 'cuenta' then update public.personal_ious set amount=amount-p_amount where id=p_id and amount=p_expected::bigint returning name,case when kind='Cobrar' then 'ingreso' else 'gasto' end into title,direction;
+ else raise exception 'Tipo de pago desconocido';end case;
+ if title is null then raise exception 'Los datos cambiaron. Actualiza la vista.';end if;
+ insert into public.personal_transactions(operation_id,kind,concept,amount_cop,account_id,receipt_path)
+ values(p_operation,direction,title,p_amount,p_account,p_path);
+end;$$;
+
+create function public.save_split(p_id uuid,p_name text,p_amount bigint,p_mode text,p_payer text,p_shares jsonb) returns void language plpgsql security invoker set search_path='' as $$
+begin
+ if exists(select from public.split_expenses where id=p_id) then return;end if;
+ insert into public.split_expenses(id,name,amount,mode,payer) values(p_id,p_name,p_amount,p_mode,p_payer);
+ insert into public.split_shares(expense_id,person,amount,paid)
+ select p_id,key,value::bigint,key=p_payer from jsonb_each_text(p_shares);
+ if (select sum(amount) from public.split_shares where expense_id=p_id) is distinct from p_amount::numeric then raise exception 'Revisa el reparto';end if;
+end;$$;
+
+alter table public.household_movements add column registered_at timestamptz;
+alter table public.household_movements alter column registered_at set default now();
+create function public.my_streak() returns integer language sql stable security definer set search_path='' as $$
+ with days as (
+ select (created_at at time zone 'America/Bogota')::date d from public.personal_transactions where user_id=auth.uid()
+ union select coalesce((registered_at at time zone 'America/Bogota')::date,day) from public.household_movements where author=auth.uid() and not voided
+ union select day from public.event_contributions where author=auth.uid()
+ ), ranked as (select d,row_number() over(order by d desc)::int n,max(d) over() last_day from days)
+ select count(*)::int from ranked where last_day>=(now() at time zone 'America/Bogota')::date-1 and d=last_day-(n-1)
+$$;
+revoke all on function public.wallet_payment(uuid,text,text,uuid,uuid,bigint,text), public.save_split(uuid,text,bigint,text,text,jsonb),public.my_streak() from public,anon;
+grant execute on function public.wallet_payment(uuid,text,text,uuid,uuid,bigint,text), public.save_split(uuid,text,bigint,text,text,jsonb),public.my_streak() to authenticated;
+
+create table public.family_contribution_rules(
+ family_id uuid not null references public.families, member_id uuid not null, mode text not null check(mode in ('Iguales','Porcentaje','Fijo')), amount bigint not null check(amount>=0 and (mode<>'Porcentaje' or amount<=100)),primary key(family_id,member_id),
+ foreign key(family_id,member_id) references public.family_memberships(family_id,user_id));
+create table public.family_reimbursements(
+ family_id uuid not null, movement_id uuid primary key references public.household_movements, payer uuid not null,debtor uuid,settled boolean not null default false,
+ foreign key(family_id,payer) references public.family_memberships(family_id,user_id),foreign key(family_id,debtor) references public.family_memberships(family_id,user_id));
+alter table public.family_contribution_rules enable row level security;
+alter table public.family_reimbursements enable row level security;
+revoke all on public.family_contribution_rules,public.family_reimbursements from public,anon,authenticated;
+grant select,insert,update on public.family_contribution_rules,public.family_reimbursements to authenticated;
+create policy read_rules on public.family_contribution_rules for select using(public.current_household_role(family_id) in ('admin','familiar_principal'));
+create policy manage_rules on public.family_contribution_rules for all using(public.current_household_role(family_id)='admin') with check(public.current_household_role(family_id)='admin' and exists(select from public.family_memberships m where m.family_id=family_contribution_rules.family_id and m.user_id=member_id and m.revoked_at is null and m.role<>'familiar_secundario'));
+create policy read_reimbursements on public.family_reimbursements for select using(public.current_household_role(family_id) in ('admin','familiar_principal'));
+create policy manage_reimbursements on public.family_reimbursements for all using(public.current_household_role(family_id)='admin')
+ with check(public.current_household_role(family_id)='admin' and exists(select from public.household_movements m where m.id=movement_id and m.family_id=family_reimbursements.family_id and m.kind='gasto' and not m.voided));
+alter table public.activities add column responsible uuid,add foreign key(family_id,responsible) references public.family_memberships(family_id,user_id);
+grant insert(responsible) on public.activities to authenticated;
+commit;

@@ -29,8 +29,9 @@ try {
     console.log('Migración aplicada:', file);
   }
   await db.exec(await readFile(resolve(project, 'supabase/tests/access.sql'), 'utf8'));
+  await db.exec(await readFile(resolve(project, 'supabase/seed.sql'), 'utf8'));
   await db.exec(await readFile(resolve(project, 'supabase/tests/owner.sql'), 'utf8'));
-  console.log('Administrador único y correo confirmado verificados.');
+  console.log('Creación libre de hogares y aislamiento de cuentas verificados.');
   console.log('Pruebas de roles, invitaciones y bolsillo aprobadas en PostgreSQL (PGlite).');
 } finally {
   await db.close();

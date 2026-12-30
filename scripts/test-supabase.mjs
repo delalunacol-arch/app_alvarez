@@ -1,6 +1,5 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 
 // Ejecutar solo en la instancia local desechable del flujo de integración.
@@ -11,10 +10,6 @@ const root = 'http://127.0.0.1:54321';
 assert.equal(settings.API_URL, root);
 const publicKey = settings.PUBLISHABLE_KEY || settings.ANON_KEY;
 assert.ok(publicKey);
-function sql(input) {
-  execFileSync('docker', ['exec','-i','supabase_db_app_alvarez','psql',
-    '-X','-v','ON_ERROR_STOP=1','-U','postgres','-d','postgres'], {input});
-}
 async function request(path, token, body, allowed=true) {
   const result = await fetch(root+path,{
     method:body?'POST':'GET',
@@ -25,7 +20,7 @@ async function request(path, token, body, allowed=true) {
   const text = await result.text();
   const data = text ? JSON.parse(text) : null;
   if(!allowed){
-    assert.ok([400,401,403].includes(result.status),path+' debía ser denegada');
+    assert.ok([400,401,403,409].includes(result.status),path+' debía ser denegada');
     return;
   }
   if(!result.ok)throw Error(path+' '+result.status+' '+data?.code+' '+data?.message);
@@ -36,14 +31,14 @@ const rows=(query,token)=>request('/rest/v1/'+query,token);
 async function account(name){
   const email=name+'@raices.test';
   const password=randomUUID()+'Ab1!';
-  const session=await request('/auth/v1/signup',null,{email,password});
+  const session=await request('/auth/v1/signup',null,{email,password,data:{display_name:name}});
   assert.ok(session.access_token,'Usar Auth local con confirmación automática');
   return {email,token:session.access_token,id:session.user.id};
 }
 const admin=await account('admin-a');
 const member=await account('miembro-a');
-sql(readFileSync(new URL('../supabase/bootstrap.sql',import.meta.url),'utf8'));
-const [home]=await rows('families?select=id',admin.token);
+const home={id:await rpc('create_family_with_admin',admin.token,{p_name:'Casa de prueba'})};
+assert.equal((await rows('profiles?select=display_name',admin.token))[0].display_name,'admin-a');
 const code=await rpc('issue_household_invitation',admin.token,
   {p_family_id:home.id,p_email:member.email,p_role:'familiar_principal'});
 await rpc('request_household_access',member.token,{p_token:code});
@@ -56,6 +51,11 @@ await rpc('decide_membership_request',member.token,decision,false);
 await rpc('decide_membership_request',admin.token,decision);
 assert.deepEqual(await rows('families?select=id',member.token),[home]);
 assert.equal((await rpc('household_directory',admin.token,{p_family_id:home.id})).length,2);
+const [cash]=await rows('personal_accounts?select=id',member.token);
+assert.ok(cash?.id);
+assert.deepEqual(await rows('personal_accounts?select=id&id=eq.'+cash.id,admin.token),[]);
+await request('/rest/v1/personal_transactions',admin.token,
+  {operation_id:randomUUID(),concept:'Compra ajena',kind:'gasto',amount_cop:30000,account_id:cash.id},false);
 const shared=await rpc('family_code',admin.token,{p_family_id:home.id});
 assert.match(shared,/^[0-9A-F]{16}$/);
 await rpc('family_code',member.token,{p_family_id:home.id},false);
@@ -102,6 +102,8 @@ assert.equal((await rows('finance_audit?select=reason',admin.token))[0].reason,'
 assert.deepEqual(await rows('finance_audit?select=id',member.token),[]);
 const month=movement.day.slice(0,7)+'-01';
 const revision=await rpc('report_revision',admin.token,{p_family:home.id,p_month:month});
+await rpc('confirm_day_archive',admin.token,{p_family:home.id,p_day:movement.day,p_revision:revision,p_format:'PDF',p_images:1});
+assert.equal(await rpc('month_backed_up',member.token,{p_family:home.id,p_month:month}),false);
 await rpc('confirm_archive',admin.token,{p_family:home.id,p_month:month,p_revision:revision,p_format:'PDF',p_images:1});
 assert.equal(await rpc('month_backed_up',member.token,{p_family:home.id,p_month:month}),true);
 await rpc('set_household_member_role',admin.token,{p_family_id:home.id,p_user_id:member.id,p_new_role:'familiar_secundario'});
@@ -112,4 +114,8 @@ await rpc('set_household_member_role',admin.token,
 assert.deepEqual(await rows('families?select=id',member.token),[]);
 assert.equal((await rows('personal_transactions?select=id',member.token)).length,2);
 assert.deepEqual(await rows('chat_messages?select=id',member.token),[]);
+await rpc('seed_local_wallet',member.token,{});
+await rpc('seed_local_wallet',member.token,{});
+assert.equal((await rows('personal_transactions?select=id',member.token)).length,4);
+assert.equal(await rpc('my_streak',member.token,{}),1);
 console.log('Auth y PostgREST locales verificaron solicitud, aprobación, revocación y bolsillo.');
