@@ -122,6 +122,14 @@ npx supabase@3.8.0 db push --dry-run
 
 Con revisión y autorización del responsable, `npx supabase@3.8.0 db push` aplica las pendientes. Comprueba que la lista local y remota coincidan antes de crear el primer administrador.
 
+## Verificación de 0.6.0 · 30 de diciembre de 2026
+
+- `node scripts/schema.mjs --check` y `npm test` pasaron con once migraciones. Se probaron reacciones, cuentas ajenas, reintentos, avisos, metas, edición privada, borrado de conceptos y reversión del descuento cuando falta el comprobante declarado.
+- La [prueba de Supabase en GitHub Actions](https://github.com/delalunacol-arch/app_alvarez/actions/runs/52791302426) verificó la API con cuentas ficticias en una instancia aislada. Docker no estaba disponible en el PC. En producción se verificaron RLS en las tres tablas nuevas, las dos publicaciones en Realtime y los permisos de ejecución de las dos funciones de aportes.
+- `flutter analyze` terminó sin hallazgos y `flutter test` pasó 31 pruebas. Se comprobaron las pantallas a 320 y 392 píxeles lógicos, los empates del mapa, los límites de ánimo, el formulario de aportes, la edición y eliminación de gastos e ingresos y el historial sin duplicar cargos. Se reprodujo y corrigió el fallo del gráfico personal al leer varios gastos en COP.
+- Las dos compilaciones indicadas arriba terminaron con la configuración pública de app_alvarez. Se comprobó la firma v2 de la APK de depuración 0.6.0+7, la actualización desde 0.5.0 en el emulador Android API 37 y la navegación entre inicio de sesión y registro. Las pantallas autenticadas se probaron en Flutter con datos ficticios. Queda la prueba de reacciones simultáneas entre dos teléfonos físicos.
+- [Verificación de Flutter en GitHub Actions](https://github.com/delalunacol-arch/app_alvarez/actions/runs/52793715746) corresponde al código final de la versión. Usa la APK local con el archivo de configuración alojado para instalarla sobre la anterior firmada desde el mismo equipo.
+
 ## Verificación de 0.5.0 · 30 de diciembre de 2026
 
 - `node scripts/schema.mjs --check` y `npm test` pasaron con las diez migraciones. Las pruebas cubren creación de hogares con correo sin confirmar, acceso por rol, cuentas aisladas, transferencias, pagos repetidos, abonos parciales, liquidación y semilla repetible. En una prueba adicional de PGlite se simuló la purga de un recibo y se comprobó el respaldo mensual con cero imágenes activas y la escritura de cuotas limitada al administrador.
