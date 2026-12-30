@@ -109,6 +109,22 @@ assert.equal(await rpc('month_backed_up',member.token,{p_family:home.id,p_month:
 await rpc('set_household_member_role',admin.token,{p_family_id:home.id,p_user_id:member.id,p_new_role:'familiar_secundario'});
 assert.deepEqual(await rows('household_movements?select=id',member.token),[]);
 assert.deepEqual(await rows('family_plans?select=id',member.token),[]);
+// El invitado puede organizar y financiar eventos, nunca propósitos internos.
+await request('/rest/v1/activities',member.token,{family_id:home.id,kind:'evento',title:'Festival',description:'Apoyo',target:10000});
+const [event]=await rows('activities?select=id&kind=eq.evento',admin.token);
+await request('/rest/v1/event_reactions',admin.token,{event_id:event.id,reaction:'support'});
+assert.equal((await rows('event_reactions?select=reaction',member.token))[0].reaction,'support');
+await request('/rest/v1/personal_accounts',admin.token,{name:'Pruebas',kind:'Banco',opening:35000});
+const [bank]=await rows('personal_accounts?select=id&name=eq.Pruebas',admin.token);
+const input={p_id:randomUUID(),p_event:event.id,p_account:bank.id,p_amount:10000};
+assert.equal(await rpc('contribute_to_event',admin.token,input),true);
+assert.equal(await rpc('contribute_to_event',admin.token,input),true);
+assert.ok((await rows('notifications?select=message&kind=eq.evento',member.token)).some(x=>x.message?.endsWith('te aportó COP 10.000 en Festival')));
+await request('/rest/v1/household_purposes',admin.token,{family_id:home.id,title:'Viaje',target_date:'2027-12-31',budget_cop:20000});
+const [purpose]=await rows('household_purposes?select=id',admin.token);
+assert.deepEqual(await rows('household_purposes?select=id',member.token),[]);
+assert.equal(await rpc('contribute_to_purpose',admin.token,{p_id:randomUUID(),p_purpose:purpose.id,p_account:bank.id,p_amount:20000}),true);
+assert.equal((await rows('personal_transactions?select=id',admin.token)).length,2);
 await rpc('set_household_member_role',admin.token,
   {p_family_id:home.id,p_user_id:member.id,p_new_role:null});
 assert.deepEqual(await rows('families?select=id',member.token),[]);

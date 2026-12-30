@@ -1,0 +1,12 @@
+-- OPCIONAL. Solo para la instancia desechable de pruebas locales.
+-- No se ejecuta desde Flutter, las migraciones ni la semilla.
+-- Primero consulta los identificadores y comprueba que no hay datos que quieras conservar.
+-- select id,email from auth.users where email like '%@raices.test';
+-- Para una cuenta ficticia sin movimientos ni membresías, sustituye el UUID y el correo exactos.
+-- begin;
+-- delete from auth.users where id = '00000000-0000-0000-0000-000000000000'
+--   and email = 'ejemplo@raices.test' and email like '%@raices.test';
+-- rollback;
+-- Tras comprobar el resultado puedes cambiar rollback por commit manualmente.
+-- Si hay dependencias familiares, conserva las restricciones. Para recrear una instancia
+-- local desechable completa usa la CLI db reset --local después de respaldarla.
