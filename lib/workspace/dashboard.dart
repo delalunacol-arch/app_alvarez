@@ -1,3 +1,4 @@
+import '../personal/mascot.dart';
 import 'alarms.dart';
 
 import 'package:fl_chart/fl_chart.dart';
@@ -26,6 +27,7 @@ class _DashboardState extends State<DashboardScreen> {
   DateTime month = DateTime.now().toUtc().subtract(const Duration(hours: 5));
   String get period => day(DateTime(month.year, month.month));
   late Future<RowData> data = load();
+  String? selectedDay;
   bool busy = false;
   int slice = 0;
   Future<RowData> load() async {
@@ -112,6 +114,7 @@ class _DashboardState extends State<DashboardScreen> {
       'saved': int.parse(v['Reservado COP']!),
     }, onConflict: 'family_id,period,category');
     if (int.parse(v['Reservado COP']!) >= int.parse(v['Objetivo COP']!)) {
+      if (mounted) celebrate(context, goal: true);
       await retro.play('event_victory');
     }
   }
@@ -151,7 +154,9 @@ class _DashboardState extends State<DashboardScreen> {
       }
       if (!s.hasData) return const Center(child: CircularProgressIndicator());
       final d = s.data!,
-          rows = d['rows'] as List<RowData>,
+          rows = (d['rows'] as List<RowData>)
+              .where((r) => selectedDay == null || r['day'] == selectedDay)
+              .toList(),
           plans = d['plans'] as List<RowData>;
       final ranking = <String, int>{}, spent = <String, int>{};
       int income = 0, expense = 0, contributions = 0;
@@ -171,6 +176,14 @@ class _DashboardState extends State<DashboardScreen> {
       final entries = ranking.entries.toList()
         ..sort((a, b) => b.value.compareTo(a.value));
       final theme = Theme.of(context);
+      final palette = [
+        theme.colorScheme.primary,
+        const Color(0xff87934d),
+        const Color(0xffbb684d),
+        const Color(0xffdaa342),
+        const Color(0xff57765e),
+        const Color(0xff465b60),
+      ];
       Widget title(String text) => Padding(
         padding: const EdgeInsets.fromLTRB(0, 20, 0, 10),
         child: Text(text, style: theme.textTheme.titleLarge),
@@ -206,6 +219,7 @@ class _DashboardState extends State<DashboardScreen> {
               IconButton(
                 tooltip: 'Mes anterior',
                 onPressed: () {
+                  selectedDay = null;
                   month = DateTime(month.year, month.month - 1);
                   refresh();
                 },
@@ -215,6 +229,7 @@ class _DashboardState extends State<DashboardScreen> {
               IconButton(
                 tooltip: 'Mes siguiente',
                 onPressed: () {
+                  selectedDay = null;
                   month = DateTime(month.year, month.month + 1);
                   refresh();
                 },
@@ -222,6 +237,36 @@ class _DashboardState extends State<DashboardScreen> {
               ),
             ],
           ),
+          if (['Inicio', 'Movimientos', 'Reportes'].contains(widget.view))
+            Wrap(
+              spacing: 8,
+              children: [
+                ActionChip(
+                  avatar: const Icon(Icons.calendar_today_outlined),
+                  label: Text(selectedDay ?? 'Elegir día'),
+                  onPressed: () async {
+                    final date = await showDatePicker(
+                      context: context,
+                      initialDate: selectedDay == null
+                          ? month
+                          : DateTime.parse(selectedDay!),
+                      firstDate: DateTime(1900),
+                      lastDate: DateTime(2200),
+                    );
+                    if (date == null || !mounted) return;
+                    month = date;
+                    selectedDay = day(date);
+                    refresh();
+                  },
+                ),
+                if (selectedDay != null)
+                  ActionChip(
+                    label: const Text('Ver mes'),
+                    onPressed: () => setState(() => selectedDay = null),
+                  ),
+                if (dash) Streak(home.client, key: ObjectKey(d)),
+              ],
+            ),
           if (busy) const LinearProgressIndicator(),
           if (dash) ...[
             if (d['days'] > 0)
@@ -290,9 +335,23 @@ class _DashboardState extends State<DashboardScreen> {
                   ),
               ],
             ),
+            Tip(
+              (d['activities'] as List).isEmpty
+                  ? 'Consulta el fondo común y revisa los aportes.'
+                  : "Próximo pendiente · ${d['activities'].first['title']} · ${d['activities'].first['due']}",
+              onTap: () => widget.go(
+                (d['activities'] as List).isEmpty
+                    ? 'Fondo común'
+                    : switch (d['activities'].first['kind']) {
+                        'compra' => 'Compras',
+                        'evento' => 'Eventos',
+                        _ => 'Recordatorios',
+                      },
+              ),
+            ),
             title('¿Quién aporta más?'),
             if (entries.isEmpty)
-              const Text('Aún no hay aportes este mes.')
+              const Text('Aún no hay aportes en este período.')
             else ...[
               SizedBox(
                 height: 150,
@@ -304,8 +363,7 @@ class _DashboardState extends State<DashboardScreen> {
                         PieChartSectionData(
                           value: entries[i].value.toDouble(),
                           radius: i == slice ? 38 : 30,
-                          color: Colors
-                              .primaries[(i + 8) % Colors.primaries.length],
+                          color: palette[i % palette.length],
                           showTitle: false,
                         ),
                     ],
@@ -325,11 +383,16 @@ class _DashboardState extends State<DashboardScreen> {
                   "${d['names'][e.key] ?? 'Integrante'}   ${cop(e.value)} · ${(100 * e.value / contributions).toStringAsFixed(1)}%",
                 ),
             ],
-            title('Ingresos y gastos del mes'),
+            title(
+              selectedDay == null
+                  ? 'Ingresos y gastos del mes'
+                  : 'Ingresos y gastos del día',
+            ),
             SizedBox(
               height: 125,
               child: BarChart(
                 BarChartData(
+                  alignment: BarChartAlignment.spaceAround,
                   titlesData: const FlTitlesData(show: false),
                   borderData: FlBorderData(show: false),
                   gridData: const FlGridData(show: false),
@@ -352,9 +415,14 @@ class _DashboardState extends State<DashboardScreen> {
                 ),
               ),
             ),
-            const Center(child: Text('Entradas                     Gastos')),
+            const Row(
+              children: [
+                Expanded(child: Center(child: Text('Entradas'))),
+                Expanded(child: Center(child: Text('Gastos'))),
+              ],
+            ),
           ],
-          if (dash || forest) ...[
+          if ((dash && selectedDay == null) || forest) ...[
             title('El Bosque'),
             for (final cat in [
               'El Bosque',
@@ -385,7 +453,7 @@ class _DashboardState extends State<DashboardScreen> {
                       children: [
                         LinearProgressIndicator(
                           value: pct.clamp(0.0, 1.0),
-                          color: categories.contains(cat) && pct >= .85
+                          color: categories.contains(cat) && pct >= .80
                               ? const Color(0xffc67d4b)
                               : null,
                         ),
@@ -428,11 +496,13 @@ class _DashboardState extends State<DashboardScreen> {
               button(
                 'Exportar $f',
                 Icons.download,
-                () => exportMonth(home, period, f),
+                () => exportMonth(home, period, f, onlyDay: selectedDay),
               ),
             for (final r in d['archive'])
               ListTile(
-                title: Text(r['format']),
+                title: Text(
+                  "${r['format']} · ${r['report_day'] ?? 'Mes completo'}",
+                ),
                 subtitle: Text(r['created_at']),
               ),
           ],

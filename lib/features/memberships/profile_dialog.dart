@@ -1,3 +1,4 @@
+import '../../personal/mascot.dart';
 import '../../avatar.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -28,6 +29,7 @@ Future<bool> editProfile(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Streak(client),
               Text(client.auth.currentUser?.email ?? ''),
               const SizedBox(height: 12),
               TextFormField(

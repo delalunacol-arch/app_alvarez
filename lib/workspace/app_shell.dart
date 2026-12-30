@@ -2,7 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../avatar.dart';
 import '../family_feed.dart';
-import '../pocket_panel.dart';
+import '../personal/personal.dart';
+import 'fund.dart';
 import '../retro_sound.dart';
 import 'activities.dart';
 import 'alarms.dart';
@@ -13,12 +14,13 @@ const icons = <String, IconData>{
   'Inicio': Icons.dashboard_rounded,
   'Movimientos': Icons.swap_vert,
   'Eventos': Icons.event_available,
-  'Bolsillo': Icons.account_balance_wallet_outlined,
+  'Personal': Icons.account_balance_wallet_outlined,
   'Menú': Icons.grid_view_rounded,
   'Chat': Icons.chat_bubble_outline,
   'Compras': Icons.shopping_basket_outlined,
   'Alarmas': Icons.notifications_active,
   'Recordatorios': Icons.calendar_month,
+  'Fondo común': Icons.savings_outlined,
   'El Bosque': Icons.forest,
   'Reportes': Icons.description_outlined,
   'Mi hogar': Icons.cottage_outlined,
@@ -29,8 +31,8 @@ const icons = <String, IconData>{
   'Cerrar sesión': Icons.logout,
 };
 List<String> destinations(String role) => role == 'familiar_secundario'
-    ? ['Eventos', 'Chat', 'Compras', 'Bolsillo', 'Menú']
-    : ['Inicio', 'Movimientos', 'Eventos', 'Bolsillo', 'Menú'];
+    ? ['Eventos', 'Chat', 'Compras', 'Personal', 'Menú']
+    : ['Inicio', 'Movimientos', 'Eventos', 'Personal', 'Menú'];
 
 class AppShell extends StatefulWidget {
   const AppShell({
@@ -107,30 +109,13 @@ class _AppShellState extends State<AppShell> {
           ? AnimatedAppMenu(home: home, select: select)
           : switch (view) {
               'Mi hogar' => widget.management,
-              'Bolsillo' => ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  PocketPanel(
-                    key: ValueKey(pocketRevision),
-                    client: home.client,
-                    userId: home.uid,
-                  ),
-                  if (home.financial)
-                    OutlinedButton(
-                      onPressed: () async {
-                        try {
-                          if (await movement(context, home, pocket: true) &&
-                              mounted) {
-                            setState(() => pocketRevision++);
-                          }
-                        } catch (e) {
-                          if (context.mounted) showFailure(context, e);
-                        }
-                      },
-                      child: const Text('Convertir en aporte familiar'),
-                    ),
-                ],
+              'Personal' => Personal(
+                client: home.client,
+                uid: home.uid,
+                family: home,
+                back: () => go(items.first),
               ),
+              'Fondo común' when home.financial => CommonFund(home),
               'Eventos' || 'Recordatorios' || 'Compras' => ActivityScreen(
                 key: ValueKey(view),
                 home: home,
@@ -138,12 +123,19 @@ class _AppShellState extends State<AppShell> {
                 createOnOpen: createEvent,
               ),
               'Alarmas' => AlarmHistory(home: home, rows: rows),
-              'Chat' => FamilyFeed(
-                client: home.client,
-                userId: home.uid,
-                familyId: home.id,
-                names: {home.id: home.name},
-                embedded: true,
+              'Chat' => FutureBuilder<List>(
+                future: directory,
+                builder: (_, s) => FamilyFeed(
+                  client: home.client,
+                  userId: home.uid,
+                  familyId: home.id,
+                  names: {
+                    for (final p in s.data ?? [])
+                      p['user_id']: p['display_name'],
+                  },
+                  familyNames: {home.id: home.name},
+                  embedded: true,
+                ),
               ),
               'Sonidos y apariencia' => ListView(
                 children: const [SoundPanel()],
@@ -244,7 +236,10 @@ class _AppShellState extends State<AppShell> {
       );
     },
   );
-  int pocketRevision = 0;
+  late final directory = home.client.rpc<List>(
+    'household_directory',
+    params: {'p_family_id': home.id},
+  );
 }
 
 class AnimatedAppMenu extends StatelessWidget {
@@ -254,7 +249,7 @@ class AnimatedAppMenu extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final groups = {
-      'Colaboración': [
+      'Familia · ${home.name}': [
         'Eventos',
         'Chat',
         'Alarmas',
@@ -265,6 +260,7 @@ class AnimatedAppMenu extends StatelessWidget {
         'Economía y reportes': [
           'Inicio',
           'Movimientos',
+          'Fondo común',
           'El Bosque',
           if (home.admin) 'Reportes',
         ],
@@ -273,7 +269,6 @@ class AnimatedAppMenu extends StatelessWidget {
         if (home.admin) ...['Auditoría', 'Storage'],
       ],
       'Ajustes y cuenta': [
-        'Bolsillo',
         'Perfil y avatar',
         'Sonidos y apariencia',
         'Cerrar sesión',
@@ -283,6 +278,26 @@ class AnimatedAppMenu extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.all(18),
       children: [
+        Row(
+          children: [
+            Expanded(
+              child: FilledButton.icon(
+                onPressed: () => select('Personal'),
+                icon: const Icon(Icons.person),
+                label: const Text('Personal'),
+              ),
+            ),
+            ListenableBuilder(
+              listenable: retro,
+              builder: (_, child) => IconButton(
+                onPressed: () => retro.configure(sound: !retro.enabled),
+                tooltip: retro.enabled ? 'Silenciar' : 'Activar sonidos',
+                icon: Icon(retro.enabled ? Icons.volume_up : Icons.volume_off),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 18),
         for (final group in groups.entries) ...[
           Text(group.key, style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),

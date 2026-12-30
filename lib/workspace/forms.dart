@@ -1,3 +1,5 @@
+import '../personal/mascot.dart';
+
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:image/image.dart' as im;
@@ -27,6 +29,24 @@ class HomeData {
   final String id, uid, name, role;
   bool get admin => role == 'admin';
   bool get financial => admin || role == 'familiar_principal';
+  Future<Map<String, String>> members({bool internal = false}) async {
+    final directory = await client.rpc<List>(
+      'household_directory',
+      params: {'p_family_id': id},
+    );
+    final result = <String, String>{};
+    for (final p in directory) {
+      if (internal && p['role'] == 'familiar_secundario') continue;
+      final String name = p['display_name'], user = p['user_id'];
+      var label = name;
+      for (int i = 2; result.containsValue(label); i++) {
+        label = '$name ($i)';
+      }
+      result[user] = label;
+    }
+    return result;
+  }
+
   Future<List<RowData>> rows(
     String table, {
     String order = 'id',
@@ -245,10 +265,13 @@ Future<bool> movement(
       'p_activity': activity?['id'],
     },
   );
+  final goal =
+      event &&
+      activity!['target'] > activity['collected'] &&
+      activity['collected'] + amount >= activity['target'];
+  if (context.mounted && kind != 'gasto') celebrate(context, goal: goal);
   await retro.play(
-    event &&
-            activity!['target'] > 0 &&
-            activity['collected'] + amount >= activity['target']
+    goal
         ? 'event_victory'
         : kind == 'gasto'
         ? 'expense_boop'

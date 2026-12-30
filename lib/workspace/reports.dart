@@ -7,7 +7,12 @@ import 'package:pdf/widgets.dart' as p;
 import 'forms.dart';
 import '../retro_sound.dart';
 
-Future<void> exportMonth(HomeData home, String month, String format) async {
+Future<void> exportMonth(
+  HomeData home,
+  String month,
+  String format, {
+  String? onlyDay,
+}) async {
   if (!home.admin) throw StateError('Acceso reservado');
   final revision = await home.client.rpc<int>(
     'report_revision',
@@ -23,6 +28,15 @@ Future<void> exportMonth(HomeData home, String month, String format) async {
     month: month,
     order: 'day',
   );
+  if (onlyDay != null) {
+    ledger.removeWhere((r) => r['day'] != onlyDay);
+    events.removeWhere((r) => r['day'] != onlyDay);
+  }
+  final titles = {
+    if (events.isNotEmpty)
+      for (final a in await home.rows('activities')) a['id']: a['title'],
+  };
+  String eventName(RowData r) => titles[r['activity_id']] ?? 'Evento de ayuda';
   final receipts = {for (final r in await home.rows('receipts')) r['id']: r};
   final people = await home.client.rpc<List>(
     'visible_avatars',
@@ -32,7 +46,15 @@ Future<void> exportMonth(HomeData home, String month, String format) async {
       }.toList(),
     },
   );
-  final names = {for (final p in people) p['user_id']: p['display_name']};
+  final names = <String, String>{};
+  for (final p in people) {
+    final String base = p['display_name'] ?? 'Integrante';
+    var name = base;
+    for (int i = 2; names.containsValue(name); i++) {
+      name = '$base ($i)';
+    }
+    names[p['user_id']] = name;
+  }
   final active = ledger.where((r) => r['voided'] == false);
   int total(Iterable<RowData> rows) =>
       rows.fold(0, (n, r) => n + (r['amount'] as int));
@@ -43,6 +65,8 @@ Future<void> exportMonth(HomeData home, String month, String format) async {
     final name = names[r['author']] ?? 'Integrante';
     ranking[name] = (ranking[name] ?? 0) + r['amount'] as int;
   }
+  final byAmount = ranking.entries.toList()
+    ..sort((a, b) => b.value.compareTo(a.value));
   final lines = [...ledger, ...events];
   int photos = 0;
   late Uint8List bytes;
@@ -50,15 +74,20 @@ Future<void> exportMonth(HomeData home, String month, String format) async {
     final doc = p.Document();
     doc.addPage(
       p.MultiPage(
+        maxPages: 1000,
         build: (_) => [
           p.Header(level: 0, text: home.name),
-          p.Text('Informe mensual · ${month.substring(0, 7)}'),
+          p.Text(
+            onlyDay != null
+                ? 'Informe del día · $onlyDay'
+                : 'Informe mensual · ${month.substring(0, 7)}',
+          ),
           p.Header(level: 1, text: 'Economía del hogar'),
           p.Text(
             'Entradas ${cop(income)}     Gastos ${cop(expense)}     Balance ${cop(income - expense)}',
           ),
           p.Header(level: 1, text: 'Aportes por integrante'),
-          for (final e in ranking.entries) p.Text('${e.key}   ${cop(e.value)}'),
+          for (final e in byAmount) p.Text('${e.key}   ${cop(e.value)}'),
           p.Header(level: 1, text: 'Movimientos'),
           for (final r in ledger)
             p.Text(
@@ -67,36 +96,60 @@ Future<void> exportMonth(HomeData home, String month, String format) async {
           p.Header(level: 1, text: 'Colaboraciones en eventos'),
           for (final r in events)
             p.Text(
-              "${r['day']}   ${names[r['author']] ?? 'Integrante'}   ${cop(r['amount'])}",
+              "${r['day']}   ${eventName(r)}   ${names[r['author']] ?? 'Integrante'}   ${cop(r['amount'])}",
             ),
         ],
       ),
     );
-    for (final r in lines) {
-      final receipt = receipts[r['id']];
-      if (receipt == null) throw StateError('Falta el registro del soporte');
-      final path = receipt['path'];
-      final image = path == null
-          ? null
-          : p.MemoryImage(
-              await home.client.storage.from('raices-evidence').download(path),
-            );
-      if (image != null) photos++;
+    for (int offset = 0; offset < lines.length; offset += 2) {
+      final cards = await Future.wait(
+        lines.skip(offset).take(2).map((r) async {
+          final receipt = receipts[r['id']];
+          if (receipt == null) {
+            throw StateError('Falta el registro del soporte');
+          }
+          final path = receipt['path'];
+          final image = path == null
+              ? null
+              : p.MemoryImage(
+                  await home.client.storage
+                      .from('raices-evidence')
+                      .download(path),
+                );
+          if (image != null) photos++;
+          return p.Container(
+            height: 318,
+            padding: const p.EdgeInsets.all(8),
+            child: p.Column(
+              crossAxisAlignment: p.CrossAxisAlignment.start,
+              children: [
+                p.Text(
+                  "${r['day']} · ${r['concept'] ?? eventName(r)} · ${cop(r['amount'])}",
+                  maxLines: 3,
+                ),
+                p.Text("ID ${r['id']}"),
+                p.Text(
+                  image == null
+                      ? "Purgada el ${receipt['purged_at']}"
+                      : 'Disponible · sin purgar',
+                ),
+                if (image != null)
+                  p.Expanded(
+                    child: p.Center(
+                      child: p.Image(image, fit: p.BoxFit.contain),
+                    ),
+                  ),
+              ],
+            ),
+          );
+        }),
+      );
       doc.addPage(
         p.Page(
           build: (_) => p.Column(
-            crossAxisAlignment: p.CrossAxisAlignment.start,
             children: [
               p.Header(level: 1, text: 'Anexo de evidencias'),
-              p.Text(
-                "${r['day']} · ${r['concept'] ?? 'Colaboración'} · ${cop(r['amount'])}",
-              ),
-              p.Text(r['id']),
-              p.SizedBox(height: 16),
-              if (image != null)
-                p.Expanded(child: p.Image(image, fit: p.BoxFit.contain))
-              else
-                p.Text("Purgada el ${receipt['purged_at']}"),
+              ...cards,
             ],
           ),
         ),
@@ -135,8 +188,22 @@ Future<void> exportMonth(HomeData home, String month, String format) async {
       }
     }
 
-    row('Resumen', ['Mes', 'Entradas', 'Gastos', 'Balance'], header: true);
-    row('Resumen', [month, income, expense, x.FormulaCellValue('B2-C2')]);
+    row('Resumen', [
+      onlyDay == null ? 'Mes' : 'Día',
+      'Entradas',
+      'Gastos',
+      'Balance',
+    ], header: true);
+    row('Resumen', [
+      onlyDay ?? month,
+      income,
+      expense,
+      x.FormulaCellValue('B2-C2'),
+    ]);
+    row('Resumen', ['Integrante', 'Aportes COP'], header: true);
+    for (final e in byAmount) {
+      row('Resumen', [e.key, e.value]);
+    }
     row('Movimientos', [
       'Fecha',
       'Concepto',
@@ -160,7 +227,7 @@ Future<void> exportMonth(HomeData home, String month, String format) async {
     for (final r in events) {
       row('Eventos_Ayuda', [
         x.DateCellValue.fromDateTime(DateTime.parse(r['day'])),
-        r['activity_id'],
+        eventName(r),
         names[r['author']],
         r['amount'],
       ]);
@@ -185,7 +252,8 @@ Future<void> exportMonth(HomeData home, String month, String format) async {
     );
   }
   final delivered = await FileSaver.instance.saveAs(
-    name: 'Raices-${home.id.substring(0, 8)}-$month',
+    name:
+        'Raices-${home.id.substring(0, 8)}-${onlyDay ?? month.substring(0, 7)}',
     bytes: bytes,
     fileExtension: format.toLowerCase(),
     mimeType: MimeType.custom,
@@ -195,10 +263,10 @@ Future<void> exportMonth(HomeData home, String month, String format) async {
   );
   if (delivered == null) return;
   await home.client.rpc(
-    'confirm_archive',
+    onlyDay == null ? 'confirm_archive' : 'confirm_day_archive',
     params: {
       'p_family': home.id,
-      'p_month': month,
+      if (onlyDay == null) 'p_month': month else 'p_day': onlyDay,
       'p_format': format,
       'p_images': photos,
       'p_revision': revision,

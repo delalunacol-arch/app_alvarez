@@ -23,6 +23,9 @@ String accessError(Object error) {
   return switch (error.code) {
     'email_address_not_authorized' => 'El servicio de correo solo permite destinatarios del equipo. Pide al administrador que configure SMTP.',
     'over_email_send_rate_limit' || 'over_request_rate_limit' => 'Se alcanzó el límite de envíos. Usa el último correo o inténtalo más tarde.',
+    'user_already_exists' || 'email_exists' =>
+      'Ya tienes cuenta. Inicia sesión o recupera la contraseña.',
+    'weak_password' => 'Elige una contraseña más segura.',
     'invalid_credentials' => 'El correo o la contraseña no coinciden. Puedes pedir un enlace para cambiarla.',
     'email_not_confirmed' => 'Pide un enlace para confirmar tu correo.',
     'otp_expired' ||
@@ -40,384 +43,239 @@ String accessError(Object error) {
   };
 }
 
-enum _Step { email, sent, password }
-
 class SignInPage extends StatefulWidget {
-  const SignInPage({
-    super.key,
-    required this.client,
-    this.pending,
-    this.linkError,
-  });
+  const SignInPage({super.key, required this.client, this.linkError});
   final SupabaseClient client;
-  final String? pending;
   final Object? linkError;
   @override
   State<SignInPage> createState() => _SignInPageState();
 }
 
 class _SignInPageState extends State<SignInPage> {
-  final form = GlobalKey<FormState>();
-  late final email = TextEditingController(text: widget.pending);
-  final password = TextEditingController();
-  final otp = TextEditingController();
-  late _Step step = widget.pending == null ? _Step.email : _Step.sent;
-  bool working = false, hidden = true;
-  String? status;
-  Timer? timer;
-  int seconds = 0;
-  late Object? linkError = widget.linkError;
-
-  @override
-  void didUpdateWidget(SignInPage oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.linkError != widget.linkError) linkError = widget.linkError;
-  }
-
+  final name = TextEditingController(),
+      email = TextEditingController(),
+      password = TextEditingController();
+  bool registering = false, busy = false, hidden = true;
+  String? message;
   @override
   void dispose() {
-    timer?.cancel();
+    name.dispose();
     email.dispose();
     password.dispose();
-    otp.dispose();
     super.dispose();
   }
 
-  void change(_Step next) {
-    setState(() {
-      status = null;
-      linkError = null;
-      step = next;
-      password.clear();
-      otp.clear();
-      hidden = true;
-    });
-  }
-
-  void startCooldown() {
-    timer?.cancel();
-    seconds = 60;
-    timer = Timer.periodic(const Duration(seconds: 1), (t) {
-      setState(() => seconds--);
-      if (seconds == 0) t.cancel();
-    });
-  }
-
-  Future<void> submit({bool verify = false, bool send = false}) async {
-    if (working || (!send && !form.currentState!.validate())) return;
+  Future<void> submit({bool recover = false}) async {
+    if (busy) return;
     final address = email.text.trim().toLowerCase();
     if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(address)) {
-      setState(() => status = 'Escribe un correo válido.');
+      setState(() => message = 'Escribe un correo válido.');
       return;
     }
-    if (verify && otp.text.trim().isEmpty) {
-      setState(() => status = 'Escribe el código que recibiste.');
+    if (!recover &&
+        registering &&
+        (name.text.trim().isEmpty || password.text.length < 8)) {
+      setState(
+        () => message = 'Escribe tu nombre y usa al menos ocho caracteres para la contraseña.',
+      );
+      return;
+    }
+    if (!recover && password.text.isEmpty) {
+      setState(() => message = 'Escribe tu contraseña.');
       return;
     }
     setState(() {
-      working = true;
-      status = null;
-      linkError = null;
+      busy = true;
+      message = null;
     });
-    const wait = Duration(seconds: 22);
     try {
       final auth = widget.client.auth;
       final prefs = await SharedPreferences.getInstance();
-      if (verify) {
+      await prefs.remove(pendingEmailKey);
+      const timeout = Duration(seconds: 22);
+      final redirect = kIsWeb
+          ? Uri.base.resolve('.').toString()
+          : 'co.proyectoshogar.raices://auth/callback';
+      if (recover) {
         await auth
-            .verifyOTP(
+            .resetPasswordForEmail(address, redirectTo: redirect)
+            .timeout(timeout);
+        await prefs.setString(pendingEmailKey, address);
+        message = 'Abre el enlace de recuperación en este dispositivo.';
+      } else if (registering) {
+        final response = await auth
+            .signUp(
               email: address,
-              token: otp.text.trim(),
-              type: OtpType.email,
+              password: password.text,
+              data: {'display_name': name.text.trim()},
+              emailRedirectTo: redirect,
             )
-            .timeout(wait);
-      } else if (step == _Step.password && !send) {
-        final old = prefs.getString(pendingEmailKey);
-        await prefs.remove(pendingEmailKey);
-        try {
-          await auth
-              .signInWithPassword(email: address, password: password.text)
-              .timeout(wait);
-        } catch (_) {
-          if (old != null) await prefs.setString(pendingEmailKey, old);
-          rethrow;
+            .timeout(timeout);
+        if (response.session == null) {
+          message = 'Revisa tu correo o inicia sesión si ya tienes cuenta.';
         }
       } else {
-        if (seconds > 0) {
-          setState(() => status = 'Espera $seconds s para pedir otro enlace.');
-          return;
-        }
-        await prefs.setString(pendingEmailKey, address);
-        try {
-          await auth
-              .signInWithOtp(
-                email: address,
-                shouldCreateUser: true,
-                emailRedirectTo: kIsWeb
-                    ? Uri.base.resolve('.').toString()
-                    : 'co.proyectoshogar.raices://auth/callback',
-              )
-              .timeout(wait);
-        } on AuthException {
-          if (step != _Step.sent) await prefs.remove(pendingEmailKey);
-          rethrow;
-        }
-        if (mounted) {
-          startCooldown();
-          change(_Step.sent);
-        }
+        await auth
+            .signInWithPassword(email: address, password: password.text)
+            .timeout(timeout);
       }
     } catch (e) {
-      if (mounted) setState(() => status = accessError(e));
+      message = accessError(e);
     } finally {
-      if (mounted) setState(() => working = false);
+      if (mounted) setState(() => busy = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final dark = theme.brightness == Brightness.dark;
-    final sent = step == _Step.sent;
-    final login = step == _Step.password;
-    final error =
-        status ?? (linkError == null ? null : accessError(linkError!));
+    final c = theme.colorScheme;
     return Scaffold(
-      body: Container(
+      body: DecoratedBox(
         decoration: BoxDecoration(
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-            colors: dark
-                ? const [
-                    Color(0xff123736),
-                    Color(0xff151e2c),
-                    Color(0xff302644),
-                  ]
-                : const [
-                    Color(0xffbdf7e5),
-                    Color(0xfffff7e8),
-                    Color(0xffe4d6ff),
-                  ],
+            colors: [c.primaryContainer, c.surface, c.tertiaryContainer],
           ),
         ),
         child: SafeArea(
           child: Center(
             child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+              padding: const EdgeInsets.all(20),
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 420),
+                constraints: const BoxConstraints(maxWidth: 425),
                 child: Column(
                   children: [
-                    const SizedBox(
-                      width: 214,
-                      height: 96,
-                      child: Stack(
-                        alignment: Alignment.bottomCenter,
-                        children: [
-                          Positioned(
-                            left: 0,
-                            bottom: 0,
-                            child: FamilyAvatar(code: '33113', size: 73),
-                          ),
-                          Positioned(
-                            right: 0,
-                            bottom: 0,
-                            child: FamilyAvatar(code: '21222', size: 73),
-                          ),
-                          Positioned(
-                            top: 0,
-                            child: FamilyAvatar(code: '14300', size: 93),
-                          ),
-                          Positioned(
-                            top: 0,
-                            left: 33,
-                            child: Icon(
-                              Icons.auto_awesome_rounded,
-                              color: Color(0xffee9a24),
-                            ),
-                          ),
-                          Positioned(
-                            top: 1,
-                            right: 30,
-                            child: Icon(
-                              Icons.favorite_rounded,
-                              color: Color(0xffef5681),
-                              size: 19,
-                            ),
-                          ),
-                        ],
-                      ),
+                    const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        FamilyAvatar(code: '33113', size: 62),
+                        FamilyAvatar(code: '14300', size: 88),
+                        FamilyAvatar(code: '21222', size: 62),
+                      ],
                     ),
                     Text(
                       'Raíces',
                       style: theme.textTheme.displayMedium?.copyWith(
+                        color: c.primary,
                         fontWeight: FontWeight.w900,
                         letterSpacing: -2,
-                        color: theme.colorScheme.primary,
                       ),
                     ),
-                    const SizedBox(height: 22),
+                    const SizedBox(height: 20),
                     Material(
-                      color: theme.colorScheme.surface,
-                      borderRadius: BorderRadius.circular(30),
-                      elevation: 8,
-                      shadowColor: const Color(0x40583295),
+                      color: c.surface,
+                      borderRadius: BorderRadius.circular(28),
                       child: Padding(
                         padding: const EdgeInsets.all(22),
-                        child: Form(
-                          key: form,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Text(
-                                sent
-                                    ? 'Revisa tu correo'
-                                    : login
-                                    ? '¡Hola de nuevo!'
-                                    : 'Tu familia, más cerca',
-                                style: theme.textTheme.titleLarge?.copyWith(
-                                  fontWeight: FontWeight.w800,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              registering
+                                  ? 'Crea tu cuenta'
+                                  : 'Bienvenido a casa',
+                              style: theme.textTheme.headlineSmall?.copyWith(
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            if (registering) ...[
+                              const SizedBox(height: 16),
+                              TextFormField(
+                                key: const ValueKey('name'),
+                                controller: name,
+                                maxLength: 80,
+                                textCapitalization: TextCapitalization.words,
+                                decoration: const InputDecoration(
+                                  labelText: 'Nombre',
+                                  counterText: '',
+                                  prefixIcon: Icon(Icons.face),
                                 ),
                               ),
-                              const SizedBox(height: 8),
-                              Text(
-                                sent
-                                    ? 'Abre el último enlace enviado a ${email.text.trim()} en este teléfono para verificarte y elegir una contraseña.'
-                                    : login
-                                    ? 'Entra con tu contraseña de Raíces.'
-                                    : 'Te enviaremos un enlace para verificar tu correo y elegir tu contraseña.',
-                              ),
-                              const SizedBox(height: 18),
-                              if (!sent)
-                                TextFormField(
-                                  key: const ValueKey('email'),
-                                  controller: email,
-                                  enabled: !working,
-                                  keyboardType: TextInputType.emailAddress,
-                                  autofillHints: const [AutofillHints.email],
-                                  autocorrect: false,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Correo',
-                                    prefixIcon: Icon(
-                                      Icons.alternate_email_rounded,
-                                    ),
-                                  ),
-                                  onFieldSubmitted: login
-                                      ? null
-                                      : (_) => submit(),
-                                ),
-                              if (login) ...[
-                                const SizedBox(height: 14),
-                                TextFormField(
-                                  controller: password,
-                                  obscureText: hidden,
-                                  enabled: !working,
-                                  autocorrect: false,
-                                  enableSuggestions: false,
-                                  autofillHints: const [AutofillHints.password],
-                                  validator: (v) => v == null || v.isEmpty
-                                      ? 'Escribe tu contraseña.'
-                                      : null,
-                                  decoration: InputDecoration(
-                                    labelText: 'Contraseña',
-                                    prefixIcon: const Icon(Icons.lock_rounded),
-                                    suffixIcon: IconButton(
-                                      tooltip: hidden
-                                          ? 'Mostrar contraseña'
-                                          : 'Ocultar contraseña',
-                                      onPressed: () =>
-                                          setState(() => hidden = !hidden),
-                                      icon: Icon(
-                                        hidden
-                                            ? Icons.visibility_rounded
-                                            : Icons.visibility_off_rounded,
-                                      ),
-                                    ),
-                                  ),
-                                  onFieldSubmitted: (_) => submit(),
-                                ),
-                              ],
-                              if (sent)
-                                ExpansionTile(
-                                  tilePadding: EdgeInsets.zero,
-                                  title: const Text(
-                                    'Recibí un código numérico',
-                                  ),
-                                  children: [
-                                    TextFormField(
-                                      controller: otp,
-                                      keyboardType: TextInputType.number,
-                                      autofillHints: const [
-                                        AutofillHints.oneTimeCode,
-                                      ],
-                                      decoration: const InputDecoration(
-                                        labelText: 'Código del correo',
-                                      ),
-                                    ),
-                                    TextButton(
-                                      onPressed: working
-                                          ? null
-                                          : () => submit(verify: true),
-                                      child: const Text('Verificar código'),
-                                    ),
-                                  ],
-                                ),
-                              if (error != null)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 12),
-                                  child: Text(
-                                    error,
-                                    style: TextStyle(
-                                      color: theme.colorScheme.error,
-                                    ),
-                                  ),
-                                ),
-                              const SizedBox(height: 18),
-                              FilledButton.icon(
-                                onPressed: working || (sent && seconds > 0)
-                                    ? null
-                                    : () => submit(),
-                                icon: Icon(
-                                  login
-                                      ? Icons.login_rounded
-                                      : Icons.mark_email_unread_rounded,
-                                ),
-                                label: Text(
-                                  working
-                                      ? 'Un momento…'
-                                      : login
-                                      ? 'Iniciar sesión'
-                                      : sent
-                                      ? (seconds > 0
-                                            ? 'Reenviar en $seconds s'
-                                            : 'Reenviar enlace')
-                                      : 'Verificar correo',
-                                ),
-                              ),
-                              if (login)
-                                TextButton(
-                                  onPressed: working
-                                      ? null
-                                      : () => submit(send: true),
-                                  child: const Text('Olvidé mi contraseña'),
-                                ),
-                              if (!login)
-                                TextButton(
-                                  onPressed: working
-                                      ? null
-                                      : () => change(_Step.password),
-                                  child: const Text('Ya tengo contraseña'),
-                                ),
-                              if (sent || login)
-                                TextButton(
-                                  onPressed: working
-                                      ? null
-                                      : () => change(_Step.email),
-                                  child: const Text('Volver al correo'),
-                                ),
                             ],
-                          ),
+                            const SizedBox(height: 16),
+                            TextFormField(
+                              key: const ValueKey('email'),
+                              enabled: !busy,
+                              controller: email,
+                              keyboardType: TextInputType.emailAddress,
+                              autofillHints: const [AutofillHints.email],
+                              decoration: const InputDecoration(
+                                labelText: 'Correo',
+                                prefixIcon: Icon(Icons.alternate_email),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            TextFormField(
+                              key: const ValueKey('password'),
+                              enabled: !busy,
+                              controller: password,
+                              obscureText: hidden,
+                              enableSuggestions: false,
+                              autocorrect: false,
+                              onFieldSubmitted: (_) => submit(),
+                              autofillHints: [
+                                registering
+                                    ? AutofillHints.newPassword
+                                    : AutofillHints.password,
+                              ],
+                              decoration: InputDecoration(
+                                labelText: 'Contraseña',
+                                prefixIcon: const Icon(Icons.lock_outline),
+                                suffixIcon: IconButton(
+                                  tooltip: hidden
+                                      ? 'Mostrar contraseña'
+                                      : 'Ocultar contraseña',
+                                  onPressed: () =>
+                                      setState(() => hidden = !hidden),
+                                  icon: Icon(
+                                    hidden
+                                        ? Icons.visibility
+                                        : Icons.visibility_off,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            if (message != null || widget.linkError != null)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 10),
+                                child: Text(
+                                  message ?? accessError(widget.linkError!),
+                                ),
+                              ),
+                            const SizedBox(height: 16),
+                            FilledButton(
+                              onPressed: busy ? null : () => submit(),
+                              child: Text(
+                                busy
+                                    ? 'Un momento…'
+                                    : registering
+                                    ? 'Registrarse'
+                                    : 'Iniciar sesión',
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: busy
+                                  ? null
+                                  : () => setState(() {
+                                      registering = !registering;
+                                      message = null;
+                                      password.clear();
+                                      hidden = true;
+                                    }),
+                              child: Text(
+                                registering ? 'Ya tengo cuenta' : 'Registrarse',
+                              ),
+                            ),
+                            if (!registering)
+                              TextButton(
+                                onPressed: busy
+                                    ? null
+                                    : () => submit(recover: true),
+                                child: const Text('Olvidé mi contraseña'),
+                              ),
+                          ],
                         ),
                       ),
                     ),

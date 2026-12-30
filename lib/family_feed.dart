@@ -22,12 +22,13 @@ class FamilyFeed extends StatefulWidget {
     this.familyId,
     this.embedded = false,
     this.names = const {},
+    this.familyNames = const {},
   });
   final SupabaseClient client;
   final String userId;
   final bool embedded;
   final String? familyId;
-  final Map<String, String> names;
+  final Map<String, String> names, familyNames;
   @override
   State<FamilyFeed> createState() => _FamilyFeedState();
 }
@@ -78,7 +79,12 @@ class _FamilyFeedState extends State<FamilyFeed> {
           final profiles = {for (final p in people) p['user_id']: p};
           return [
             for (final row in rows)
-              {...row, 'profile': profiles[row['sender_id']]},
+              {
+                ...row,
+                'profile':
+                    profiles[row['sender_id']] ??
+                    {'display_name': widget.names[row['sender_id']]},
+              },
           ];
         });
   }
@@ -156,7 +162,7 @@ class _FamilyFeedState extends State<FamilyFeed> {
             children: [
               if (chat)
                 Text(
-                  widget.names[widget.familyId] ?? '',
+                  widget.familyNames[widget.familyId] ?? '',
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
               Expanded(
@@ -200,7 +206,7 @@ class _FamilyFeedState extends State<FamilyFeed> {
                               return FamilyEntry(
                                 row: row,
                                 mine: row['sender_id'] == widget.userId,
-                                family: widget.names[row['family_id']],
+                                family: widget.familyNames[row['family_id']],
                                 onTap: chat
                                     ? null
                                     : () async {

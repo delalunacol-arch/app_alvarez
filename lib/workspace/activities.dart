@@ -40,6 +40,7 @@ class _ActivityState extends State<ActivityScreen> {
       .stream(primaryKey: ['id'])
       .eq('family_id', home.id)
       .order('due', ascending: true);
+  late final members = home.members();
   bool busy = false;
   Future<void> act(Future<void> Function() fn) async {
     if (busy) return;
@@ -54,12 +55,16 @@ class _ActivityState extends State<ActivityScreen> {
   }
 
   Future<void> add() async {
+    final people = kind == 'servicio' ? await members : <String, String>{};
+    if (!mounted) return;
     final v = await formValues(context, 'Crear $kind', [
       const Entry('Nombre'),
       if (kind == 'evento') ...[
         const Entry('Meta COP', number: true, initial: '0'),
         const Entry('Portada', options: ['Sin foto', 'Elegir foto']),
       ],
+      if (kind == 'servicio')
+        Entry('Responsable', options: people.values.toList()),
       if (kind == 'servicio')
         const Entry('Repetición', options: ['mensual', 'semanal', 'ninguna']),
     ]);
@@ -92,6 +97,10 @@ class _ActivityState extends State<ActivityScreen> {
       'target': int.parse(v['Meta COP'] ?? '0'),
       'recurrence': v['Repetición'] ?? 'ninguna',
       'photo': photo,
+      if (people.isNotEmpty)
+        'responsible': people.keys.firstWhere(
+          (k) => people[k] == v['Responsable'],
+        ),
     });
   }
 
@@ -142,9 +151,16 @@ class _ActivityState extends State<ActivityScreen> {
                           ),
                         ListTile(
                           title: Text(r['title']),
-                          subtitle: Text(
-                            "${r['due']} · ${r['done'] ? 'Finalizado' : r['recurrence']}",
-                          ),
+                          subtitle: kind == 'servicio'
+                              ? FutureBuilder(
+                                  future: members,
+                                  builder: (_, snap) => Text(
+                                    "${r['due']} · ${r['done'] ? 'Pagado' : 'Pendiente'} · ${r['recurrence']}\nResponsable: ${snap.data?[r['responsible']] ?? 'Sin asignar'}",
+                                  ),
+                                )
+                              : Text(
+                                  "${r['due']} · ${r['done'] ? 'Finalizado' : r['recurrence']}",
+                                ),
                         ),
                         if (kind == 'compra' && !r['done'])
                           CheckboxListTile(

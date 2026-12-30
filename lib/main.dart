@@ -28,6 +28,10 @@ Future<void> main() async {
   }
 
   final preferences = await SharedPreferences.getInstance();
+  if (!preferences.containsKey('auth.direct')) {
+    await preferences.remove(pendingEmailKey);
+    await preferences.setBool('auth.direct', true);
+  }
   retro.initialize(preferences);
   await Supabase.initialize(url: _url, publishableKey: _key);
   runApp(
@@ -166,6 +170,6 @@ class _SessionPage extends ConsumerWidget {
         userId: session.user.id,
       );
     }
-    return SignInPage(client: client, pending: pending, linkError: state.error);
+    return SignInPage(client: client, linkError: state.error);
   }
 }

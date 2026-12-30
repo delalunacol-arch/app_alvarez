@@ -12,6 +12,16 @@ Future<void> sendAlarm(BuildContext context, HomeData home) async {
     params: {'p_family': home.id},
   );
   if (!context.mounted) return;
+  if (contacts.isEmpty) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Para enviar una alarma necesitas otro integrante activo en tu hogar.',
+        ),
+      ),
+    );
+    return;
+  }
   final people = {
     for (final p in contacts)
       "${p['display_name']} · ${p['user_id'].toString().substring(0, 4)}":

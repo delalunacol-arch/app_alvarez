@@ -127,7 +127,7 @@ void main() {
     expect(api.token, 'mi-codigo');
     expect(find.text('Solicitud pendiente'), findsOneWidget);
     expect(find.text('Aprobar'), findsNothing);
-    expect(find.text('Bolsillo personal'), findsOneWidget);
+    expect(find.text('Menú personal'), findsOneWidget);
     await tester.tap(find.text('Cancelar solicitud'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Confirmar'));
@@ -202,7 +202,7 @@ class HouseholdApi {
               case 'family_alarms':
               case 'notifications':
                 response = [];
-              case 'new_family':
+              case 'create_family_with_admin':
                 name = jsonDecode(request.body)['p_name'];
                 response = 'segunda';
               case 'family_code':
@@ -241,6 +241,8 @@ class HouseholdApi {
               case 'decide_membership_request':
                 decision = jsonDecode(request.body);
                 return http.Response('', 204, request: request);
+              case 'my_streak':
+                return http.Response('0', 200);
               case 'household_directory':
               case 'personal_transactions':
                 response = [];

@@ -1,3 +1,4 @@
+import 'pocket_panel.dart';
 import 'workspace/app_shell.dart';
 import 'workspace/forms.dart';
 
@@ -7,7 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import 'pocket_panel.dart';
+import 'personal/personal.dart';
 import 'family_feed.dart';
 import 'avatar.dart';
 import 'app/backend_status.dart';
@@ -121,7 +122,7 @@ class _HouseholdPageState extends State<HouseholdPage> {
         builder: (_) => FamilyFeed(
           client: widget.client,
           userId: widget.userId,
-          names: names,
+          familyNames: names,
           familyId: familyId,
         ),
       ),
@@ -150,7 +151,10 @@ class _HouseholdPageState extends State<HouseholdPage> {
     }
     try {
       final id = await widget.client
-          .rpc<String>('new_family', params: {'p_name': result.value})
+          .rpc<String>(
+            'create_family_with_admin',
+            params: {'p_name': result.value},
+          )
           .timeout(const Duration(seconds: 20));
       if (!mounted) return;
       chosen = id;
@@ -495,6 +499,14 @@ class _HouseholdPageState extends State<HouseholdPage> {
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if (membership == null) ...[
+                        FilledButton.icon(
+                          onPressed: _createFamily,
+                          icon: const Icon(Icons.add_home_outlined),
+                          label: const Text('Crear familia'),
+                        ),
+                        const SizedBox(height: 10),
+                      ],
                       if (names.length > 1)
                         DropdownButton<String>(
                           isExpanded: true,
@@ -529,7 +541,7 @@ class _HouseholdPageState extends State<HouseholdPage> {
                           ),
                           title: Text(
                             membership == null
-                                ? 'Únete a tu familia'
+                                ? 'Unirse a una familia'
                                 : (membership['families'] as Map)['name']
                                       as String,
                           ),
@@ -565,6 +577,12 @@ class _HouseholdPageState extends State<HouseholdPage> {
                               icon: const Icon(Icons.forum_rounded),
                               label: const Text('Chat familiar'),
                             ),
+                            if (membership['role'] != 'admin')
+                              OutlinedButton.icon(
+                                onPressed: _createFamily,
+                                icon: const Icon(Icons.add_home),
+                                label: const Text('Crear familia'),
+                              ),
                             if (membership['role'] == 'admin') ...[
                               FilledButton.tonalIcon(
                                 onPressed: () => _groupCode(
@@ -573,6 +591,10 @@ class _HouseholdPageState extends State<HouseholdPage> {
                                 ),
                                 icon: const Icon(Icons.key_rounded),
                                 label: const Text('Código familiar'),
+                              ),
+                              TextButton(
+                                onPressed: _useInvitation,
+                                child: const Text('Unirse a otra familia'),
                               ),
                               OutlinedButton.icon(
                                 onPressed: _createFamily,
@@ -597,7 +619,32 @@ class _HouseholdPageState extends State<HouseholdPage> {
               ),
               const SizedBox(height: 28),
               if (!embedded)
-                PocketPanel(client: widget.client, userId: widget.userId),
+                FutureBuilder(
+                  future: _membership,
+                  builder: (_, result) => schemaUnavailable(result.error)
+                      ? PocketPanel(
+                          client: widget.client,
+                          userId: widget.userId,
+                        )
+                      : FilledButton.icon(
+                          icon: const Icon(
+                            Icons.account_balance_wallet_outlined,
+                          ),
+                          label: const Text('Menú personal'),
+                          onPressed: () => Navigator.push(
+                            context,
+                            MaterialPageRoute<void>(
+                              builder: (_) => Scaffold(
+                                appBar: AppBar(title: const Text('Personal')),
+                                body: Personal(
+                                  client: widget.client,
+                                  uid: widget.userId,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                ),
             ],
           ),
         ),
