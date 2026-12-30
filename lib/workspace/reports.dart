@@ -105,10 +105,10 @@ Future<void> exportMonth(
       final cards = await Future.wait(
         lines.skip(offset).take(2).map((r) async {
           final receipt = receipts[r['id']];
-          if (receipt == null) {
+          if (receipt == null && r['has_receipt'] != false) {
             throw StateError('Falta el registro del soporte');
           }
-          final path = receipt['path'];
+          final path = receipt?['path'];
           final image = path == null
               ? null
               : p.MemoryImage(
@@ -130,7 +130,9 @@ Future<void> exportMonth(
                 p.Text("ID ${r['id']}"),
                 p.Text(
                   image == null
-                      ? "Purgada el ${receipt['purged_at']}"
+                      ? receipt == null
+                            ? 'Sin comprobante adjunto'
+                            : "Purgada el ${receipt['purged_at']}"
                       : 'Disponible · sin purgar',
                 ),
                 if (image != null)
@@ -237,7 +239,11 @@ Future<void> exportMonth(
       row('Evidencias', [
         r['id'],
         rec?['evidence_type'],
-        rec?['path'] == null ? 'Purgada' : 'Disponible',
+        r['has_receipt'] == false
+            ? 'Sin comprobante adjunto'
+            : rec?['path'] == null
+            ? 'Purgada'
+            : 'Disponible',
       ]);
     }
     bytes = Uint8List.fromList(book.encode()!);

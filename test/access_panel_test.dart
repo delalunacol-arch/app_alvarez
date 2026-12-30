@@ -42,6 +42,16 @@ void main() {
       expect(find.text('COP 110.000'), findsOneWidget);
       expect(find.text('COP 40.000'), findsWidgets);
       expect(find.text('Crear familia'), findsNothing);
+      expect(find.text('El Bosque'), findsNothing);
+      expect(find.text('Ver Mapa de Aportes'), findsOneWidget);
+      await tester.tap(find.text('Historial').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Todos'), findsOneWidget);
+      expect(find.text('Gasto del hogar · − COP 30.000'), findsOneWidget);
+      expect(find.text('Registrar movimiento'), findsNothing);
+      await tester.tap(find.text('Personal').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Sin registros para esta fecha.'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     },
   );
@@ -52,7 +62,7 @@ void main() {
     await api.open(tester, manage: false);
     expect(find.text('Crear evento'), findsOneWidget);
     expect(api.ledgerReads, 0);
-    expect(find.text('Movimientos'), findsNothing);
+    expect(find.text('Árbol Familiar'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
   testWidgets('El titular puede crear y seleccionar un segundo grupo', (
@@ -192,11 +202,16 @@ class HouseholdApi {
                       'kind': k.$1,
                       'amount': k.$2,
                       'author': 'persona',
+                      'concept': 'Prueba',
+                      'day': '2026-12-01',
                       'category': 'Otros',
                       'voided': false,
                     },
                 ];
               case 'activities':
+              case 'household_purposes':
+              case 'event_contributions':
+              case 'purpose_contributions':
               case 'family_plans':
               case 'visible_avatars':
               case 'family_alarms':
@@ -244,6 +259,7 @@ class HouseholdApi {
               case 'my_streak':
                 return http.Response('0', 200);
               case 'household_directory':
+              case 'personal_accounts':
               case 'personal_transactions':
                 response = [];
               default:

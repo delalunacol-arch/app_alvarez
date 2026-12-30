@@ -3,7 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import '../avatar.dart';
 import '../family_feed.dart';
 import '../personal/personal.dart';
-import 'fund.dart';
+import 'tree.dart';
+import 'pixel.dart';
+import 'timeline.dart';
 import '../retro_sound.dart';
 import 'activities.dart';
 import 'alarms.dart';
@@ -12,7 +14,7 @@ import 'forms.dart';
 
 const icons = <String, IconData>{
   'Inicio': Icons.dashboard_rounded,
-  'Movimientos': Icons.swap_vert,
+  'Historial': Icons.history_rounded,
   'Eventos': Icons.event_available,
   'Personal': Icons.account_balance_wallet_outlined,
   'Menú': Icons.grid_view_rounded,
@@ -20,8 +22,8 @@ const icons = <String, IconData>{
   'Compras': Icons.shopping_basket_outlined,
   'Alarmas': Icons.notifications_active,
   'Recordatorios': Icons.calendar_month,
-  'Fondo común': Icons.savings_outlined,
-  'El Bosque': Icons.forest,
+  'Árbol Familiar': Icons.park_outlined,
+  'Mapa de Aportes': Icons.map_outlined,
   'Reportes': Icons.description_outlined,
   'Mi hogar': Icons.cottage_outlined,
   'Auditoría': Icons.history,
@@ -32,7 +34,7 @@ const icons = <String, IconData>{
 };
 List<String> destinations(String role) => role == 'familiar_secundario'
     ? ['Eventos', 'Chat', 'Compras', 'Personal', 'Menú']
-    : ['Inicio', 'Movimientos', 'Eventos', 'Personal', 'Menú'];
+    : ['Inicio', 'Historial', 'Eventos', 'Personal', 'Menú'];
 
 class AppShell extends StatefulWidget {
   const AppShell({
@@ -58,13 +60,11 @@ class _AppShellState extends State<AppShell> {
   HomeData get home => widget.home;
   late String view = destinations(home.role).first;
   bool menu = false;
-  bool createEvent = false;
   void go(String next) {
     retro.play(menu || next == 'Menú' ? 'menu_swoosh' : 'tap_blip');
     setState(() {
       menu = next == 'Menú' && !menu;
-      createEvent = next == 'Crear evento';
-      if (next != 'Menú') view = createEvent ? 'Eventos' : next;
+      if (next != 'Menú') view = next;
     });
   }
 
@@ -115,12 +115,16 @@ class _AppShellState extends State<AppShell> {
                 family: home,
                 back: () => go(items.first),
               ),
-              'Fondo común' when home.financial => CommonFund(home),
+              'Árbol Familiar' when home.financial => FamilyTree(
+                home: home,
+                go: go,
+              ),
+              'Mapa de Aportes' when home.financial => ContributionMap(home),
+              'Historial' => Timeline(home),
               'Eventos' || 'Recordatorios' || 'Compras' => ActivityScreen(
                 key: ValueKey(view),
                 home: home,
                 view: view,
-                createOnOpen: createEvent,
               ),
               'Alarmas' => AlarmHistory(home: home, rows: rows),
               'Chat' => FutureBuilder<List>(
@@ -224,13 +228,25 @@ class _AppShellState extends State<AppShell> {
           ),
           bottomNavigationBar: wide
               ? null
-              : NavigationBar(
-                  selectedIndex: index,
-                  onDestinationSelected: (i) => go(items[i]),
-                  destinations: [
-                    for (final i in items)
-                      NavigationDestination(icon: Icon(icons[i]), label: i),
-                  ],
+              : NavigationBarTheme(
+                  data: NavigationBarThemeData(
+                    labelTextStyle: WidgetStatePropertyAll(
+                      TextStyle(
+                        fontSize: MediaQuery.sizeOf(context).width < 360
+                            ? 10
+                            : 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  child: NavigationBar(
+                    selectedIndex: index,
+                    onDestinationSelected: (i) => go(items[i]),
+                    destinations: [
+                      for (final i in items)
+                        NavigationDestination(icon: Icon(icons[i]), label: i),
+                    ],
+                  ),
                 ),
         ),
       );
@@ -252,6 +268,7 @@ class AnimatedAppMenu extends StatelessWidget {
       'Familia · ${home.name}': [
         'Eventos',
         'Chat',
+        if (!home.financial) 'Historial',
         'Alarmas',
         'Recordatorios',
         'Compras',
@@ -259,9 +276,9 @@ class AnimatedAppMenu extends StatelessWidget {
       if (home.financial)
         'Economía y reportes': [
           'Inicio',
-          'Movimientos',
-          'Fondo común',
-          'El Bosque',
+          'Historial',
+          'Árbol Familiar',
+          'Mapa de Aportes',
           if (home.admin) 'Reportes',
         ],
       'Mi hogar y administración': [

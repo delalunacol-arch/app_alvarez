@@ -29,6 +29,22 @@ class HomeData {
   final String id, uid, name, role;
   bool get admin => role == 'admin';
   bool get financial => admin || role == 'familiar_principal';
+  Future<List<RowData>> directory() async {
+    final people = await client.rpc<List>(
+      'household_directory',
+      params: {'p_family_id': id},
+    );
+    if (people.isEmpty) return [];
+    final profiles = await client.rpc<List>(
+      'visible_avatars',
+      params: {'p_ids': people.map((r) => r['user_id']).toList()},
+    );
+    final codes = {for (final r in profiles) r['user_id']: r['avatar']};
+    return [
+      for (final r in people) {...r as RowData, 'avatar': codes[r['user_id']]},
+    ];
+  }
+
   Future<Map<String, String>> members({bool internal = false}) async {
     final directory = await client.rpc<List>(
       'household_directory',
@@ -199,14 +215,9 @@ Future<bool> movement(
   bool pocket = false,
   RowData? activity,
 }) async {
-  final event = activity?['kind'] == 'evento';
   final values = await formValues(
     context,
-    event
-        ? 'Colaborar con comprobante'
-        : pocket
-        ? 'Convertir en aporte familiar'
-        : 'Registrar movimiento',
+    pocket ? 'Convertir en aporte familiar' : 'Registrar movimiento',
     [
       if (!pocket && activity == null)
         const Entry('Tipo', options: ['gasto', 'aporte', 'ingreso']),
@@ -216,8 +227,7 @@ Future<bool> movement(
             activity?['title'] ?? (pocket ? 'Aporte desde mi bolsillo' : ''),
       ),
       const Entry('Monto en COP', number: true),
-      if (!event && activity == null)
-        const Entry('Categoría', options: categories),
+      if (activity == null) const Entry('Categoría', options: categories),
       const Entry(
         'Soporte',
         options: ['factura_oficial', 'evidencia_alternativa'],
@@ -243,11 +253,7 @@ Future<bool> movement(
         bytes,
         fileOptions: const FileOptions(contentType: 'image/jpeg'),
       );
-  final kind = event
-      ? 'evento'
-      : pocket
-      ? 'aporte'
-      : values['Tipo'] ?? 'gasto';
+  final kind = pocket ? 'aporte' : values['Tipo'] ?? 'gasto';
   await home.client.rpc(
     'record_operation',
     params: {
@@ -265,18 +271,8 @@ Future<bool> movement(
       'p_activity': activity?['id'],
     },
   );
-  final goal =
-      event &&
-      activity!['target'] > activity['collected'] &&
-      activity['collected'] + amount >= activity['target'];
-  if (context.mounted && kind != 'gasto') celebrate(context, goal: goal);
-  await retro.play(
-    goal
-        ? 'event_victory'
-        : kind == 'gasto'
-        ? 'expense_boop'
-        : 'coin_income',
-  );
+  if (context.mounted && kind != 'gasto') celebrate(context);
+  await retro.play(kind == 'gasto' ? 'expense_boop' : 'coin_income');
   return true;
 }
 

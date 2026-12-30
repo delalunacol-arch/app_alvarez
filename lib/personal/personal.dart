@@ -10,34 +10,19 @@ import 'finance.dart';
 import 'mascot.dart';
 import 'import_csv.dart';
 import 'exports.dart';
+import '../workspace/pixel.dart';
+part 'forest.dart';
+part 'ledger.dart';
 part 'planning.dart';
 
-const _palette = {
-  'Bosque': Color(0xff386a50),
-  'Musgo': Color(0xff5e8c61),
-  'Arcilla': Color(0xffbb683e),
-  'Ocre': Color(0xffa47c25),
-  'Lago': Color(0xff427381),
-  'Ciruela': Color(0xff775572),
-};
-const _symbols = {
-  'Casa': Icons.home,
-  'Mercado': Icons.shopping_cart,
-  'Transporte': Icons.directions_bus,
-  'Salud': Icons.medical_services,
-  'Trabajo': Icons.work,
-  'Ocio': Icons.sports_esports,
-  'Ahorro': Icons.savings,
-};
 const _amount = Entry('Monto COP', number: true);
 const _photo = Entry('Comprobante', options: ['Sin foto', 'Adjuntar imagen']);
 const _groups = {
   'Día a día': [
     'Resumen',
-    'Historial',
+    'Mis movimientos',
     'Cuentas',
-    'Categorías',
-    'Presupuestos',
+    'Tu Bosque',
     'Pagos',
     'Reportes personales',
   ],
@@ -69,6 +54,8 @@ class _PersonalState extends State<Personal> {
   ).load().timeout(const Duration(seconds: 22));
   String page = 'Resumen', filter = 'Este mes', search = '';
   DateTimeRange? range;
+  void filterHistory(String value) => setState(() => filter = value);
+  void searchHistory(String value) => setState(() => search = value);
   bool busy = false;
   void refresh() => setState(() => future = fetch());
   Future<void> run(Future<void> Function() fn) async {
@@ -144,7 +131,7 @@ class _PersonalState extends State<Personal> {
     if (rows == null) return;
     await widget.client.from('personal_transactions').insert(rows);
     if (mounted) {
-      setState(() => page = 'Historial');
+      setState(() => page = 'Mis movimientos');
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('${rows.length} movimientos importados.')),
       );
@@ -232,41 +219,6 @@ class _PersonalState extends State<Personal> {
     });
   }
 
-  Future<void> category(Wallet w, [RowData? r]) async {
-    List<String> options(String key, Iterable<String> names) =>
-        {if (r != null) r[key] as String, ...names}.toList();
-    final v = await formValues(context, 'Categoría', [
-      Entry('Nombre', initial: r?['name'] ?? ''),
-      Entry('Icono', options: options('icon', _symbols.keys)),
-      Entry('Color', options: options('color', _palette.keys)),
-    ]);
-    if (v == null) return;
-    await w.save('categories', {
-      'name': v['Nombre'],
-      'icon': v['Icono'],
-      'color': v['Color'],
-    }, existing: r);
-  }
-
-  Future<void> budget(Wallet w) async {
-    final cats = w.choices('categories');
-    if (cats.isEmpty) {
-      setState(() => page = 'Categorías');
-      throw const FormatException('Primero crea una categoría.');
-    }
-    final v = await formValues(context, 'Tope de ${w.period}', [
-      Entry('Categoría', options: cats.keys.toList()),
-      _amount,
-    ]);
-    if (v == null) return;
-    final id = cats[v['Categoría']];
-    await w.save('budgets', {
-      'category_id': id,
-      'period': '${w.period}-01',
-      'amount': int.parse(v['Monto COP']!),
-    }, existing: w.budgets.where((r) => r['category_id'] == id).firstOrNull);
-  }
-
   Future<void> recurring(Wallet w) async {
     final accounts = w.choices('accounts');
     final v = await formValues(context, 'Pago recurrente', [
@@ -350,125 +302,6 @@ class _PersonalState extends State<Personal> {
     );
   }
 
-  List<Widget> history(Wallet w) {
-    final start = switch (filter) {
-      'Hoy' => w.today,
-      'Semana' => w.today.subtract(Duration(days: w.today.weekday - 1)),
-      'Rango' => range!.start,
-      _ => DateTime(w.today.year, w.today.month),
-    };
-    final end = switch (filter) {
-      'Hoy' => start,
-      'Semana' => start.add(const Duration(days: 6)),
-      'Rango' => range!.end,
-      _ => DateTime(w.today.year, w.today.month + 1, 0),
-    };
-    final rows = w.ledger.where(
-      (r) =>
-          r['transaction_date'].compareTo(day(start)) >= 0 &&
-          r['transaction_date'].compareTo(day(end)) <= 0 &&
-          "${r['concept']} ${w.category(r)}".toLowerCase().contains(
-            search.toLowerCase(),
-          ),
-    );
-    return [
-      Wrap(
-        spacing: 6,
-        children: [
-          for (final f in ['Hoy', 'Semana', 'Este mes', 'Rango'])
-            ChoiceChip(
-              label: Text(f),
-              selected: filter == f,
-              onSelected: (_) async {
-                if (f == 'Rango') {
-                  final selected = await showDateRangePicker(
-                    context: context,
-                    firstDate: DateTime(1900),
-                    lastDate: DateTime(2200),
-                  );
-                  if (selected == null || !mounted) return;
-                  range = selected;
-                }
-                setState(() => filter = f);
-              },
-            ),
-        ],
-      ),
-      TextField(
-        decoration: const InputDecoration(
-          labelText: 'Buscar concepto o categoría',
-          prefixIcon: Icon(Icons.search),
-        ),
-        onChanged: (s) => setState(() => search = s),
-      ),
-      if (rows.isEmpty)
-        const ListTile(title: Text('Sin movimientos para este filtro.')),
-      for (final r in rows)
-        Builder(
-          builder: (ctx) {
-            final c = w['categories']
-                .where((c) => c['id'] == r['category_id'])
-                .firstOrNull;
-            return ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(
-                _symbols[c?['icon']] ?? Icons.receipt_long,
-                color: _palette[c?['color']],
-              ),
-              title: Text(r['concept']),
-              subtitle: Text(
-                "${r['transaction_date']} · ${w.category(r)}\n${w.account(r['account_id'])}${r['destination_account_id'] == null ? '' : ' → ${w.account(r['destination_account_id'])}'}",
-              ),
-              trailing: Text(
-                cop(r['amount_cop']),
-                style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  color: r['kind'] == 'gasto'
-                      ? const Color(0xffc67d4b)
-                      : r['kind'] == 'ingreso'
-                      ? const Color(0xff5e8c61)
-                      : null,
-                ),
-              ),
-              onTap: () => showDialog<void>(
-                context: ctx,
-                builder: (ctx) => AlertDialog(
-                  scrollable: true,
-                  title: Text(r['concept']),
-                  content: Column(
-                    children: [
-                      Text("${r['kind']} · ${cop(r['amount_cop'])}"),
-                      Text(r['notes'] ?? ''),
-                      Text(r['transfer_reference'] ?? ''),
-                      if (r['receipt_path'] != null)
-                        FutureBuilder(
-                          future: w.client.storage
-                              .from('raices-personal')
-                              .download(r['receipt_path']),
-                          builder: (_, s) => s.hasData
-                              ? Image.memory(s.data!)
-                              : Text(
-                                  s.hasError
-                                      ? 'Comprueba tu conexión'
-                                      : 'Cargando soporte…',
-                                ),
-                        ),
-                    ],
-                  ),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(ctx),
-                      child: const Text('Cerrar'),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        ),
-    ];
-  }
-
   List<Widget> overview(Wallet w) {
     final alerts = w.budgets.where(
       (b) => w.spending(b['category_id']) >= b['amount'] * .8,
@@ -494,6 +327,16 @@ class _PersonalState extends State<Personal> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              const Text('Saldo total en cuentas'),
+              Text(
+                cop(
+                  w['accounts'].fold<int>(
+                    0,
+                    (sum, a) => sum + balance(a, w.ledger),
+                  ),
+                ),
+                style: t.textTheme.headlineSmall,
+              ),
               const Text('Patrimonio neto'),
               Text(
                 cop(w.worth),
@@ -520,11 +363,23 @@ class _PersonalState extends State<Personal> {
           ),
         ],
       ),
-      Streak(widget.client, key: ObjectKey(w)),
+      Wrap(
+        spacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Streak(widget.client, key: ObjectKey(w)),
+          ActionChip(
+            avatar: const Icon(Icons.forest),
+            label: const Text('Tu Bosque'),
+            onPressed: () => setState(() => page = 'Tu Bosque'),
+          ),
+        ],
+      ),
+      strength(w),
       for (final a in alerts)
         Tip(
           "${w.category(a)} alcanzó el ${w.spending(a['category_id']) >= a['amount'] ? '100' : '80'} %. ¿Revisamos el tope?",
-          onTap: () => setState(() => page = 'Presupuestos'),
+          onTap: () => setState(() => page = 'Tu Bosque'),
         ),
       if (w.upcoming.isNotEmpty)
         Tip(
@@ -617,7 +472,7 @@ class _PersonalState extends State<Personal> {
 
   List<Widget> content(Wallet w) => switch (page) {
     'Resumen' => overview(w),
-    'Historial' => history(w),
+    'Mis movimientos' => history(w),
     'Cuentas' => [
       action('Agregar cuenta', () => account(w)),
       const Text(
@@ -631,42 +486,7 @@ class _PersonalState extends State<Personal> {
         ),
       action('Transferir', () => quick(w, 'transferencia')),
     ],
-    'Categorías' => [
-      action('Crear categoría', () => category(w)),
-      for (final r in w['categories'])
-        ListTile(
-          leading: Icon(_symbols[r['icon']], color: _palette[r['color']]),
-          title: Text(r['name']),
-          onTap: () => run(() => category(w, r)),
-          trailing: IconButton(
-            tooltip: r['archived'] ? 'Restaurar' : 'Archivar',
-            icon: Icon(
-              r['archived'] ? Icons.unarchive : Icons.archive_outlined,
-            ),
-            onPressed: () => run(
-              () => w.save('categories', {
-                'archived': !r['archived'],
-              }, existing: r),
-            ),
-          ),
-        ),
-    ],
-    'Presupuestos' => [
-      action('Definir tope mensual', () => budget(w)),
-      for (final b in w.budgets)
-        ListTile(
-          title: Text(w.category(b)),
-          subtitle: LinearProgressIndicator(
-            value: (w.spending(b['category_id']) / b['amount']).clamp(0.0, 1.0),
-            color: w.spending(b['category_id']) >= b['amount'] * .8
-                ? _palette['Arcilla']
-                : null,
-          ),
-          trailing: Text(
-            "${cop(w.spending(b['category_id']))}\n de ${cop(b['amount'])}",
-          ),
-        ),
-    ],
+    'Tu Bosque' => forest(w),
     'Pagos' => [
       action('Nuevo pago recurrente', () => recurring(w)),
       for (final r in w['recurring_payments'])

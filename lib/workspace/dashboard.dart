@@ -1,5 +1,6 @@
 import '../personal/mascot.dart';
-import 'alarms.dart';
+import '../personal/wallet.dart';
+import 'pixel.dart';
 
 import 'package:fl_chart/fl_chart.dart';
 import 'package:material_ui/material_ui.dart';
@@ -29,7 +30,7 @@ class _DashboardState extends State<DashboardScreen> {
   late Future<RowData> data = load();
   String? selectedDay;
   bool busy = false;
-  int slice = 0;
+  late final wallet = Wallet(home.client, home.uid).load(summary: true);
   Future<RowData> load() async {
     if (!home.financial) throw StateError('Sin acceso');
     final rows = await home.rows(
@@ -37,15 +38,9 @@ class _DashboardState extends State<DashboardScreen> {
       month: period,
       order: 'day',
     );
-    final plans = await home.rows(
-      'family_plans',
-      month: period,
-      date: 'period',
-    );
-    final people = await home.client.rpc<List>(
-      'visible_avatars',
-      params: {'p_ids': rows.map((r) => r['author']).toSet().toList()},
-    );
+    final plans = widget.view != 'Gestión'
+        ? <RowData>[]
+        : await home.rows('family_plans', month: period, date: 'period');
     final now = DateTime.now().toUtc().subtract(const Duration(hours: 5));
     final previous = day(DateTime(now.year, now.month - 1));
     final backed =
@@ -57,15 +52,8 @@ class _DashboardState extends State<DashboardScreen> {
     return {
       'rows': rows,
       'plans': plans,
-      'names': {for (final p in people) p['user_id']: p['display_name']},
       'days': backed ? 0 : 8 - now.day,
-      'activities': await home.client
-          .from('activities')
-          .select()
-          .eq('family_id', home.id)
-          .eq('done', false)
-          .order('due')
-          .limit(4),
+
       if (home.admin && widget.view == 'Reportes')
         'archive': await home.rows(
           'monthly_archives',
@@ -100,7 +88,7 @@ class _DashboardState extends State<DashboardScreen> {
     final v = await formValues(context, 'Presupuestos y metas', [
       const Entry(
         'Categoría',
-        options: [...categories, 'El Bosque', 'Fondo de emergencia'],
+        options: [...categories, 'Reserva familiar', 'Fondo de emergencia'],
       ),
       const Entry('Objetivo COP', number: true),
       const Entry('Reservado COP', number: true, initial: '0'),
@@ -109,7 +97,9 @@ class _DashboardState extends State<DashboardScreen> {
     await home.client.from('family_plans').upsert({
       'family_id': home.id,
       'period': period,
-      'category': v['Categoría'],
+      'category': v['Categoría'] == 'Reserva familiar'
+          ? 'El Bosque'
+          : v['Categoría'],
       'limit_cop': int.parse(v['Objetivo COP']!),
       'saved': int.parse(v['Reservado COP']!),
     }, onConflict: 'family_id,period,category');
@@ -158,7 +148,7 @@ class _DashboardState extends State<DashboardScreen> {
               .where((r) => selectedDay == null || r['day'] == selectedDay)
               .toList(),
           plans = d['plans'] as List<RowData>;
-      final ranking = <String, int>{}, spent = <String, int>{};
+      final spent = <String, int>{};
       int income = 0, expense = 0, contributions = 0;
       for (final r in rows.where((r) => !r['voided'])) {
         final n = r['amount'] as int;
@@ -169,21 +159,10 @@ class _DashboardState extends State<DashboardScreen> {
           income += n;
           if (r['kind'] == 'aporte') {
             contributions += n;
-            ranking.update(r['author'], (a) => a + n, ifAbsent: () => n);
           }
         }
       }
-      final entries = ranking.entries.toList()
-        ..sort((a, b) => b.value.compareTo(a.value));
       final theme = Theme.of(context);
-      final palette = [
-        theme.colorScheme.primary,
-        const Color(0xff87934d),
-        const Color(0xffbb684d),
-        const Color(0xffdaa342),
-        const Color(0xff57765e),
-        const Color(0xff465b60),
-      ];
       Widget title(String text) => Padding(
         padding: const EdgeInsets.fromLTRB(0, 20, 0, 10),
         child: Text(text, style: theme.textTheme.titleLarge),
@@ -197,7 +176,7 @@ class _DashboardState extends State<DashboardScreen> {
         icon: Icon(icon),
         label: Text(label),
       );
-      final forest = widget.view == 'El Bosque', dash = widget.view == 'Inicio';
+      final forest = widget.view == 'Gestión', dash = widget.view == 'Inicio';
       return ListView(
         padding: const EdgeInsets.all(18),
         children: [
@@ -237,7 +216,7 @@ class _DashboardState extends State<DashboardScreen> {
               ),
             ],
           ),
-          if (['Inicio', 'Movimientos', 'Reportes'].contains(widget.view))
+          if (widget.view == 'Reportes')
             Wrap(
               spacing: 8,
               children: [
@@ -264,7 +243,6 @@ class _DashboardState extends State<DashboardScreen> {
                     label: const Text('Ver mes'),
                     onPressed: () => setState(() => selectedDay = null),
                   ),
-                if (dash) Streak(home.client, key: ObjectKey(d)),
               ],
             ),
           if (busy) const LinearProgressIndicator(),
@@ -279,6 +257,49 @@ class _DashboardState extends State<DashboardScreen> {
                   onTap: home.admin ? () => widget.go('Reportes') : null,
                 ),
               ),
+            FutureBuilder(
+              future: wallet,
+              builder: (_, s) {
+                final w = s.data;
+                if (w == null) {
+                  return s.hasError
+                      ? const Text('No se pudo consultar el saldo personal.')
+                      : const LinearProgressIndicator();
+                }
+                final key = period.substring(0, 7);
+                final delta = w.total(key, 'ingreso') - w.total(key, 'gasto');
+                return Card(
+                  color: theme.colorScheme.secondaryContainer,
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 12,
+                          children: [
+                            const Text('Mi disponible · privado'),
+                            Streak(home.client),
+                          ],
+                        ),
+                        Text(
+                          cop(w.liquid),
+                          style: theme.textTheme.headlineMedium?.copyWith(
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        Text(
+                          "Variación del mes · ${delta >= 0 ? '+' : '−'} ${cop(delta.abs())}",
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+            title('Economía del hogar'),
             LayoutBuilder(
               builder: (ctx, c) => Wrap(
                 children: [
@@ -312,82 +333,25 @@ class _DashboardState extends State<DashboardScreen> {
                 ],
               ),
             ),
-            Wrap(
-              spacing: 6,
-              children: [
-                button('Registrar gasto/aporte', Icons.add, () async {
-                  await movement(context, home);
-                }),
-                ActionChip(
-                  label: const Text('Enviar alarma'),
-                  onPressed: busy
-                      ? null
-                      : () => run(() => sendAlarm(context, home)),
+            Card(
+              clipBehavior: Clip.antiAlias,
+              child: ListTile(
+                leading: const CustomPaint(
+                  size: Size.square(54),
+                  painter: PixelHero('13202', rank: 1),
                 ),
-                ActionChip(
-                  label: const Text('Crear evento'),
-                  onPressed: () => widget.go('Crear evento'),
-                ),
-                if (home.admin)
-                  ActionChip(
-                    label: const Text('Ver reportes'),
-                    onPressed: () => widget.go('Reportes'),
-                  ),
-              ],
-            ),
-            Tip(
-              (d['activities'] as List).isEmpty
-                  ? 'Consulta el fondo común y revisa los aportes.'
-                  : "Próximo pendiente · ${d['activities'].first['title']} · ${d['activities'].first['due']}",
-              onTap: () => widget.go(
-                (d['activities'] as List).isEmpty
-                    ? 'Fondo común'
-                    : switch (d['activities'].first['kind']) {
-                        'compra' => 'Compras',
-                        'evento' => 'Eventos',
-                        _ => 'Recordatorios',
-                      },
+                title: const Text('Ver Mapa de Aportes'),
+                subtitle: const Text('Explora los aportes por mes'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => widget.go('Mapa de Aportes'),
               ),
             ),
-            title('¿Quién aporta más?'),
-            if (entries.isEmpty)
-              const Text('Aún no hay aportes en este período.')
-            else ...[
-              SizedBox(
-                height: 150,
-                child: PieChart(
-                  PieChartData(
-                    centerSpaceRadius: 34,
-                    sections: [
-                      for (var i = 0; i < entries.length; i++)
-                        PieChartSectionData(
-                          value: entries[i].value.toDouble(),
-                          radius: i == slice ? 38 : 30,
-                          color: palette[i % palette.length],
-                          showTitle: false,
-                        ),
-                    ],
-                    pieTouchData: PieTouchData(
-                      touchCallback: (event, response) {
-                        final i = response?.touchedSection?.touchedSectionIndex;
-                        if (event is FlTapUpEvent && i != null && i >= 0) {
-                          setState(() => slice = i);
-                        }
-                      },
-                    ),
-                  ),
-                ),
-              ),
-              for (final e in entries)
-                Text(
-                  "${d['names'][e.key] ?? 'Integrante'}   ${cop(e.value)} · ${(100 * e.value / contributions).toStringAsFixed(1)}%",
-                ),
-            ],
-            title(
-              selectedDay == null
-                  ? 'Ingresos y gastos del mes'
-                  : 'Ingresos y gastos del día',
+            FilledButton.icon(
+              onPressed: () => widget.go('Árbol Familiar'),
+              icon: const Icon(Icons.park),
+              label: const Text('Árbol Familiar'),
             ),
+            title('Ingresos y gastos del mes'),
             SizedBox(
               height: 125,
               child: BarChart(
@@ -422,8 +386,8 @@ class _DashboardState extends State<DashboardScreen> {
               ],
             ),
           ],
-          if ((dash && selectedDay == null) || forest) ...[
-            title('El Bosque'),
+          if (forest) ...[
+            title('Presupuestos compartidos'),
             for (final cat in [
               'El Bosque',
               'Fondo de emergencia',
@@ -447,7 +411,7 @@ class _DashboardState extends State<DashboardScreen> {
                           ? Icons.forest
                           : Icons.eco,
                     ),
-                    title: Text(cat),
+                    title: Text(cat == 'El Bosque' ? 'Reserva familiar' : cat),
                     subtitle: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -468,14 +432,7 @@ class _DashboardState extends State<DashboardScreen> {
             if (home.admin)
               button('Ajustar presupuesto o meta', Icons.tune, plan),
           ],
-          if (dash) ...[
-            title('Resumen del día'),
-            if ((d['activities'] as List).isEmpty)
-              const Text('Sin actividades pendientes.'),
-            for (final r in d['activities'])
-              ListTile(title: Text(r['title']), subtitle: Text(r['due'])),
-          ],
-          if (widget.view == 'Movimientos') ...[
+          if (forest) ...[
             button('Registrar movimiento', Icons.add, () async {
               await movement(context, home);
             }),

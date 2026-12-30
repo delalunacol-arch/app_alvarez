@@ -173,6 +173,24 @@ class _FundState extends State<CommonFund> {
             ),
           ),
           if (saving) const LinearProgressIndicator(),
+          Text('Gastos colectivos · ${cop(cost)}', style: style.titleMedium),
+          for (final cat in expenses.map((r) => r['category']).toSet())
+            ListTile(
+              dense: true,
+              title: Text(cat),
+              trailing: Text(
+                cop(sum(expenses.where((r) => r['category'] == cat))),
+              ),
+            ),
+          OutlinedButton.icon(
+            onPressed: saving
+                ? null
+                : () => save(() async {
+                    await movement(context, home);
+                  }),
+            icon: const Icon(Icons.add),
+            label: const Text('Registrar movimiento'),
+          ),
           Text('Aportes del mes', style: style.titleLarge),
           Text(
             'Cuotas sobre ${cop(cost)} de gastos familiares. Las reglas se aplican a todos los meses.',

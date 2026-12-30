@@ -8,6 +8,7 @@ class Wallet {
   Wallet(this.client, this.uid);
   final SupabaseClient client;
   final String uid;
+  String? avatar;
   final today = bogotaToday();
   final tables = <String, List<RowData>>{};
   List<RowData> operator [](String key) => tables[key]!;
@@ -15,20 +16,22 @@ class Wallet {
   String get period => day(today).substring(0, 7);
   String table(String name) =>
       name.startsWith('split_') ? name : 'personal_$name';
-  Future<Wallet> load() async {
+  Future<Wallet> load({bool summary = false}) async {
     await Future.wait(
       [
         'transactions',
         'accounts',
-        'categories',
-        'goals',
-        'budgets',
-        'recurring_payments',
-        'debts',
-        'ious',
-        'preferences',
-        'split_expenses',
-        'split_shares',
+        if (!summary) ...[
+          'categories',
+          'goals',
+          'budgets',
+          'recurring_payments',
+          'debts',
+          'ious',
+          'preferences',
+          'split_expenses',
+          'split_shares',
+        ],
       ].map((key) async {
         final rows = <RowData>[];
         for (var offset = 0; ; offset += 500) {
@@ -41,6 +44,14 @@ class Wallet {
         tables[key] = rows;
       }),
     );
+    if (!summary) {
+      final profile = await client
+          .from('profiles')
+          .select('avatar')
+          .eq('user_id', uid)
+          .limit(1);
+      avatar = profile.firstOrNull?['avatar'];
+    }
     ledger.sort(
       (a, b) => b['transaction_date'].compareTo(a['transaction_date']),
     );

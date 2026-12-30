@@ -118,8 +118,23 @@ void main() {
           httpClient: MockClient((r) async {
             final name = r.url.pathSegments.last;
             if (r.method == 'POST' && name == 'personal_transactions') {
-              ledger.add(jsonDecode(r.body));
+              ledger.add({...jsonDecode(r.body) as RowData, 'id': 'venta'});
               return http.Response('', 201, request: r);
+            }
+            if (name == 'personal_transactions' &&
+                ['PATCH', 'DELETE'].contains(r.method)) {
+              expect(r.url.queryParameters['user_id'], 'eq.ana');
+              if (r.method == 'PATCH') {
+                ledger.single.addAll(jsonDecode(r.body));
+              } else {
+                ledger.clear();
+              }
+              return http.Response(
+                '{"id":"venta"}',
+                200,
+                request: r,
+                headers: {'content-type': 'application/json'},
+              );
             }
             final data = switch (name) {
               'my_streak' => ledger.isEmpty ? 0 : 1,
@@ -164,12 +179,29 @@ void main() {
       await tester.pumpAndSettle();
       expect(ledger.single['account_id'], 'a');
       expect(ledger.single['kind'], 'ingreso');
-      expect(find.text('COP 65.000'), findsOneWidget);
+      expect(find.text('COP 65.000'), findsNWidgets(2));
       await tester.tap(find.text('Menú personal'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Historial'));
+      await tester.tap(find.text('Mis movimientos'));
       await tester.pumpAndSettle();
       expect(find.text('Ventas'), findsOneWidget);
+      await tester.tap(find.text('Ventas'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Editar'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.enterText(find.byType(TextFormField).first, 'Ventas mayo');
+      await tester.tap(find.text('Continuar'));
+      await tester.pumpAndSettle();
+      expect(ledger.single['concept'], 'Ventas mayo');
+      await tester.tap(find.text('Ventas mayo'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Eliminar'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.text('Confirmar eliminación'));
+      await tester.pumpAndSettle();
+      expect(ledger, isEmpty);
     },
   );
   testWidgets('No se ofrece enviar una alarma sin destinatarios', (

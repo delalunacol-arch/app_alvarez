@@ -1,17 +1,12 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:uuid/uuid.dart';
+
+import 'contributions.dart';
+import '../personal/finance.dart';
 
 import 'forms.dart';
 
 class ActivityScreen extends StatefulWidget {
-  const ActivityScreen({
-    super.key,
-    required this.home,
-    required this.view,
-    this.createOnOpen = false,
-  });
-  final bool createOnOpen;
+  const ActivityScreen({super.key, required this.home, required this.view});
   final HomeData home;
   final String view;
   @override
@@ -19,28 +14,23 @@ class ActivityScreen extends StatefulWidget {
 }
 
 class _ActivityState extends State<ActivityScreen> {
-  @override
-  void initState() {
-    super.initState();
-    if (widget.createOnOpen) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) act(add);
-      });
-    }
-  }
-
   HomeData get home => widget.home;
   String get kind => switch (widget.view) {
     'Eventos' => 'evento',
     'Compras' => 'compra',
     _ => 'servicio',
   };
-  late final stream = home.client
+  late var stream = watch();
+  Stream<List<RowData>> watch() => home.client
       .from('activities')
       .stream(primaryKey: ['id'])
       .eq('family_id', home.id)
-      .order('due', ascending: true);
+      .order(
+        kind == 'evento' ? 'created_at' : 'due',
+        ascending: kind != 'evento',
+      );
   late final members = home.members();
+  late final authors = home.directory();
   bool busy = false;
   Future<void> act(Future<void> Function() fn) async {
     if (busy) return;
@@ -58,8 +48,9 @@ class _ActivityState extends State<ActivityScreen> {
     final people = kind == 'servicio' ? await members : <String, String>{};
     if (!mounted) return;
     final v = await formValues(context, 'Crear $kind', [
-      const Entry('Nombre'),
+      Entry(kind == 'evento' ? 'Título' : 'Nombre'),
       if (kind == 'evento') ...[
+        const Entry('Descripción', optional: true),
         const Entry('Meta COP', number: true, initial: '0'),
         const Entry('Portada', options: ['Sin foto', 'Elegir foto']),
       ],
@@ -71,28 +62,21 @@ class _ActivityState extends State<ActivityScreen> {
     if (v == null || !mounted) return;
     final due = await showDatePicker(
       context: context,
-      initialDate: DateTime.now(),
+      initialDate: bogotaToday(),
       firstDate: DateTime(2020),
       lastDate: DateTime(2100),
     );
     if (due == null) return;
     String? photo;
     if (v['Portada'] == 'Elegir foto') {
-      final bytes = await chooseImage();
-      if (bytes == null) return;
-      photo = '${home.id}/${home.uid}/${const Uuid().v4()}.jpg';
-      await home.client.storage
-          .from('raices-events')
-          .uploadBinary(
-            photo,
-            bytes,
-            fileOptions: const FileOptions(contentType: 'image/jpeg'),
-          );
+      photo = await uploadCover(home, 'raices-events');
+      if (photo == null) return;
     }
     await home.client.from('activities').insert({
       'family_id': home.id,
       'kind': kind,
-      'title': v['Nombre'],
+      'title': v['Título'] ?? v['Nombre'],
+      if (kind == 'evento') 'description': v['Descripción'],
       'due': day(due),
       'target': int.parse(v['Meta COP'] ?? '0'),
       'recurrence': v['Repetición'] ?? 'ninguna',
@@ -128,6 +112,29 @@ class _ActivityState extends State<ActivityScreen> {
             if (rows.isEmpty) {
               return Center(
                 child: Text('Aún no hay ${widget.view.toLowerCase()}.'),
+              );
+            }
+            if (kind == 'evento') {
+              return FutureBuilder(
+                future: authors,
+                builder: (_, snap) => ListView.builder(
+                  itemCount: rows.length,
+                  itemBuilder: (_, i) {
+                    final r = rows[i];
+                    return ProjectCard(
+                      key: ValueKey(r['id']),
+                      home: home,
+                      row: r,
+                      owner: snap.data
+                          ?.where((p) => p['user_id'] == r['creator'])
+                          .firstOrNull,
+                      event: true,
+                      onPaid: () {
+                        if (mounted) setState(() => stream = watch());
+                      },
+                    );
+                  },
+                ),
               );
             }
             return ListView(
@@ -175,21 +182,7 @@ class _ActivityState extends State<ActivityScreen> {
                                     );
                                   }),
                           ),
-                        if (kind == 'evento')
-                          ListTile(
-                            title: Text(
-                              '${cop(r['collected'])} / ${cop(r['target'])}',
-                            ),
-                            subtitle: LinearProgressIndicator(
-                              value: r['target'] == 0
-                                  ? 0
-                                  : (r['collected'] / r['target']).clamp(
-                                      0.0,
-                                      1.0,
-                                    ),
-                            ),
-                          ),
-                        if (!r['done'] && (kind == 'evento' || home.financial))
+                        if (!r['done'] && home.financial)
                           TextButton(
                             onPressed: busy
                                 ? null
@@ -197,9 +190,7 @@ class _ActivityState extends State<ActivityScreen> {
                                     await movement(context, home, activity: r);
                                   }),
                             child: Text(
-                              kind == 'evento'
-                                  ? 'Colaborar'
-                                  : kind == 'compra'
+                              kind == 'compra'
                                   ? 'Finalizar con factura'
                                   : 'Registrar pago con soporte',
                             ),

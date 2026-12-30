@@ -286,7 +286,7 @@ class FamilyEntry extends StatelessWidget {
         child: ListTile(
           onTap: onTap,
           leading: avatar,
-          title: Text('$name ${_actions[kind]}'),
+          title: Text(row['message'] ?? '$name ${_actions[kind]}'),
           subtitle: Text([?family, stamp].join(' · ')),
           trailing: row['read_at'] == null
               ? Icon(Icons.circle, size: 12, color: colors.primary)
