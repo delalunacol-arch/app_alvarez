@@ -121,6 +121,8 @@ Para activar el calendario en un entorno autorizado, despliega la función, conf
 
 ### Verificación
 
+La APK 0.4.0 se instaló en el emulador Android y se comprobó el canal nativo con vibración y sonido. Se compiló la web y se probaron las reglas de economía y alarmas en PostgreSQL y en una instancia desechable de Supabase con Auth, Storage y PostgREST. Los tests Flutter comprueban los KPIs, la navegación del invitado, la confirmación de la alarma y la generación de los dos formatos de informe. La prueba del PDF emplea una imagen ficticia y la del XLSX vuelve a leer las cuatro hojas. La prueba física con dos dispositivos, incluida la percepción de sonido y vibración, está pendiente.
+
 Usa `npm test`, `flutter analyze`, `flutter test`, `flutter build web` y `flutter build apk --debug`. La integración desechable de GitHub comprueba Auth, Storage, PostgREST y los permisos de roles. La compilación para el proyecto alojado utiliza `--dart-define-from-file=config/hosted.json`.
 
 ### Entrega de correos
