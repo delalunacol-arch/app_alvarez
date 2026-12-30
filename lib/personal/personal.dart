@@ -310,8 +310,8 @@ class _PersonalState extends State<Personal> {
     for (final r in w.monthly(w.period).where((r) => r['kind'] == 'gasto')) {
       spending.update(
         w.category(r),
-        (n) => n + (r['amount'] as int),
-        ifAbsent: () => r['amount'],
+        (n) => n + (r['amount_cop'] as int),
+        ifAbsent: () => r['amount_cop'],
       );
     }
     final months = [

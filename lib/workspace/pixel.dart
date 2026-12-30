@@ -19,6 +19,7 @@ class PixelHero extends CustomPainter {
   @override
   void paint(Canvas c, Size size) {
     c.save();
+    c.clipRect(Offset.zero & size);
     c.scale(size.width / 48, size.height / 48);
     final paint = Paint()..isAntiAlias = false;
     void block(int x, int y, int w, int h, int rgb) {
