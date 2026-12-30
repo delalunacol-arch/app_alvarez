@@ -19,6 +19,8 @@ jobs:
         run: npx --yes supabase@3.8.0 start > /dev/null
       - name: Comprobar RLS en PostgreSQL
         run: docker exec -i supabase_db_app_alvarez psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres < supabase/tests/access.sql > /dev/null
+      - name: Verificar administrador único
+        run: docker exec -i supabase_db_app_alvarez psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres < supabase/tests/owner.sql > /dev/null
       - name: Probar Auth y PostgREST
         run: node scripts/test-supabase.mjs
       - name: Apagar la instancia de prueba

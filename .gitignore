@@ -3,6 +3,7 @@ node_modules/
 .env.*
 !.env.example
 config/local*.json
+config/local*.sql
 config/hosted*.json
 supabase/.temp/
 supabase/.branches/
@@ -18,3 +19,6 @@ android/key.properties
 .flutter-plugins
 coverage/
 android/local.properties
+android/.kotlin/
+*.apk
+*.aab

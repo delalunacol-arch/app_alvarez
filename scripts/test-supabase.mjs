@@ -56,6 +56,20 @@ await rpc('decide_membership_request',member.token,decision,false);
 await rpc('decide_membership_request',admin.token,decision);
 assert.deepEqual(await rows('families?select=id',member.token),[home]);
 assert.equal((await rpc('household_directory',admin.token,{p_family_id:home.id})).length,2);
+const shared=await rpc('family_code',admin.token,{p_family_id:home.id});
+assert.match(shared,/^[0-9A-F]{16}$/);
+await rpc('family_code',member.token,{p_family_id:home.id},false);
+const outsider=await account('solicitante');
+await rpc('request_household_access',outsider.token,{p_token:shared});
+await request('/rest/v1/chat_messages',member.token,{family_id:home.id,body:'Hola desde pruebas'});
+assert.equal((await rows('chat_messages?select=body',admin.token))[0].body,'Hola desde pruebas');
+assert.deepEqual(await rows('chat_messages?select=id',outsider.token),[]);
+await request('/rest/v1/chat_messages',outsider.token,{family_id:home.id,body:'Sin acceso'},false);
+const alerts=await rows('notifications?select=kind,sender_id',admin.token);
+assert.ok(alerts.some(a=>a.kind==='mensaje' && a.sender_id===member.id));
+assert.ok(alerts.some(a=>a.kind==='solicitud' && a.sender_id===outsider.id));
+const [profile]=await rpc('visible_avatars',admin.token,{p_ids:[member.id]});
+assert.equal(profile.avatar,'12001');
 await request('/rest/v1/personal_transactions',member.token,
   {operation_id:randomUUID(),concept:'Compra ficticia',kind:'gasto',amount_cop:30000});
 assert.deepEqual(await rows('personal_transactions?select=id',admin.token),[]);
@@ -63,4 +77,5 @@ await rpc('set_household_member_role',admin.token,
   {p_family_id:home.id,p_user_id:member.id,p_new_role:null});
 assert.deepEqual(await rows('families?select=id',member.token),[]);
 assert.equal((await rows('personal_transactions?select=id',member.token)).length,1);
+assert.deepEqual(await rows('chat_messages?select=id',member.token),[]);
 console.log('Auth y PostgREST locales verificaron solicitud, aprobación, revocación y bolsillo.');

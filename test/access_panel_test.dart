@@ -8,6 +8,63 @@ import 'package:raices/household_page.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 void main() {
+  testWidgets(
+    'Sin las migraciones se explican los pasos y se bloquea el alta',
+    (tester) async {
+      final api = HouseholdApi(admin: false, missingSchema: true);
+      await api.open(tester);
+      expect(
+        find.text('Falta configurar el hogar en Supabase'),
+        findsOneWidget,
+      );
+      expect(find.text('Usar código'), findsNothing);
+      expect(
+        find.textContaining('El bolsillo estará disponible'),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<IconButton>(
+              find.widgetWithIcon(IconButton, Icons.add_rounded),
+            )
+            .onPressed,
+        isNull,
+      );
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+  testWidgets('El titular puede crear y seleccionar un segundo grupo', (
+    tester,
+  ) async {
+    final api = HouseholdApi(admin: true);
+    await api.open(tester);
+    await tester.tap(find.text('Crear familia'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), 'Otra familia');
+    await tester.tap(find.text('Continuar'));
+    await tester.pumpAndSettle();
+    expect(api.name, 'Otra familia');
+    expect(find.text('FICTICIO12345678'), findsOneWidget);
+    await tester.tap(find.text('Cerrar'));
+    await tester.pumpAndSettle();
+    expect(find.text('Otra familia'), findsWidgets);
+    await tester.pumpWidget(const SizedBox());
+  });
+  testWidgets('El perfil guarda el peinado y nombre elegidos', (tester) async {
+    final api = HouseholdApi(admin: false);
+    await api.open(tester);
+    await tester.tap(find.byTooltip('Mi perfil'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), 'Ana');
+    final option = find.bySemanticsLabel('Peinado 5');
+    await tester.ensureVisible(option);
+    await tester.tap(option);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Guardar'));
+    await tester.pumpAndSettle();
+    expect(api.profile, {'display_name': 'Ana', 'avatar': '14340'});
+    await tester.pumpWidget(const SizedBox());
+  });
   for (final approve in [true, false]) {
     testWidgets(
       'El administrador confirma antes de ${approve ? "aprobar" : "rechazar"}',
@@ -60,8 +117,11 @@ void main() {
 }
 
 class HouseholdApi {
-  HouseholdApi({required this.admin});
+  HouseholdApi({required this.admin, this.missingSchema = false});
+  final bool missingSchema;
   final bool admin;
+  String? name;
+  Map<String, dynamic>? profile;
   String? token;
   Map<String, dynamic>? decision;
   Future<void> open(WidgetTester tester) async {
@@ -72,8 +132,32 @@ class HouseholdApi {
           'public-test',
           authOptions: const AuthClientOptions(autoRefreshToken: false),
           httpClient: MockClient((request) async {
+            if (missingSchema) {
+              return http.Response(
+                '{"code":"PGRST205","message":"Missing table"}',
+                404,
+                request: request,
+                headers: {'content-type': 'application/json'},
+              );
+            }
             Object? response;
             switch (request.url.pathSegments.last) {
+              case 'profiles':
+                response = {
+                  'display_name': 'Nina',
+                  'avatar': '12340',
+                  'user_id': 'cuenta',
+                };
+                if (request.method == 'PATCH') {
+                  profile = jsonDecode(request.body);
+                }
+              case 'notifications':
+                response = [];
+              case 'new_family':
+                name = jsonDecode(request.body)['p_name'];
+                response = 'segunda';
+              case 'family_code':
+                response = 'FICTICIO12345678';
               case 'family_memberships':
                 response = admin
                     ? [
@@ -82,6 +166,12 @@ class HouseholdApi {
                           'role': 'admin',
                           'families': {'name': 'Hogar A'},
                         },
+                        if (name != null)
+                          {
+                            'family_id': 'segunda',
+                            'role': 'admin',
+                            'families': {'name': name},
+                          },
                       ]
                     : [];
               case 'membership_requests':

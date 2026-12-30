@@ -1,9 +1,11 @@
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'household_page.dart';
+import 'features/memberships/new_password_page.dart';
 import 'sign_in_page.dart';
 
 const _url = String.fromEnvironment('SUPABASE_URL');
@@ -14,13 +16,23 @@ const _key = String.fromEnvironment(
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  if (_url.isEmpty || _key.isEmpty) {
+  const localTesting = bool.fromEnvironment('RAICES_LOCAL');
+  if (_url.isEmpty ||
+      _key.isEmpty ||
+      _key.startsWith('PON_AQUI_') ||
+      (!localTesting && _url != 'https://wxmgnnivvuujfhwdpveh.supabase.co')) {
     runApp(const RaicesApp(configured: false));
     return;
   }
 
+  final preferences = await SharedPreferences.getInstance();
   await Supabase.initialize(url: _url, publishableKey: _key);
-  runApp(const ProviderScope(child: RaicesApp()));
+  runApp(
+    ProviderScope(
+      overrides: [preferencesProvider.overrideWithValue(preferences)],
+      child: const RaicesApp(),
+    ),
+  );
 }
 
 class RaicesApp extends StatefulWidget {
@@ -45,11 +57,30 @@ class _RaicesAppState extends State<RaicesApp> {
 
   @override
   Widget build(BuildContext context) {
-    final light = ThemeData(
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: const Color(0xFF2D5A43),
-        surface: const Color(0xFFF6F7F2),
+    final fields = InputDecorationTheme(
+      filled: true,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(18),
+        borderSide: BorderSide.none,
       ),
+    );
+    final buttons = FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        minimumSize: const Size(84, 50),
+        textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+      ),
+    );
+    final light = ThemeData(
+      inputDecorationTheme: fields,
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: const Color(0xFF00695E),
+        primary: const Color(0xFF00695E),
+        primaryContainer: const Color(0xffb8f2dd),
+        surface: const Color(0xFFFFFFFF),
+      ),
+      scaffoldBackgroundColor: const Color(0xfff6f5fc),
+      appBarTheme: const AppBarTheme(backgroundColor: Color(0xfff6f5fc)),
+      filledButtonTheme: buttons,
       useMaterial3: true,
     );
     if (!widget.configured) {
@@ -76,19 +107,26 @@ class _RaicesAppState extends State<RaicesApp> {
       routerConfig: _router,
       theme: light,
       darkTheme: ThemeData(
+        inputDecorationTheme: fields,
+        filledButtonTheme: buttons,
         colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF2D5A43),
+          seedColor: const Color(0xFF00695E),
           brightness: Brightness.dark,
+          surface: const Color(0xff202935),
         ),
+        scaffoldBackgroundColor: const Color(0xff131b24),
         useMaterial3: true,
       ),
     );
   }
 }
 
-final _clientProvider = Provider((ref) => Supabase.instance.client);
+final preferencesProvider = Provider<SharedPreferences>(
+  (ref) => throw StateError('Faltan las preferencias de la sesión.'),
+);
+final clientProvider = Provider((ref) => Supabase.instance.client);
 final _authProvider = StreamProvider((ref) {
-  return ref.watch(_clientProvider).auth.onAuthStateChange;
+  return ref.watch(clientProvider).auth.onAuthStateChange;
 });
 
 class _SessionPage extends ConsumerWidget {
@@ -96,19 +134,31 @@ class _SessionPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final client = ref.watch(_clientProvider);
+    final client = ref.watch(clientProvider);
     final state = ref.watch(_authProvider);
     final session = client.auth.currentSession;
+    final preferences = ref.watch(preferencesProvider);
+    final pending = preferences.getString(pendingEmailKey);
     if (session != null) {
+      if (needsPassword(
+        session.user.email,
+        pending,
+        state.asData?.value.event,
+      )) {
+        return NewPasswordPage(
+          client: client,
+          onSaved: () async {
+            await preferences.remove(pendingEmailKey);
+            if (context.mounted) ref.invalidate(_authProvider);
+          },
+        );
+      }
       return HouseholdPage(
         key: ValueKey(session.user.id),
         client: client,
         userId: session.user.id,
       );
     }
-    if (state.isLoading) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
-    }
-    return SignInPage(client: client);
+    return SignInPage(client: client, pending: pending, linkError: state.error);
   }
 }

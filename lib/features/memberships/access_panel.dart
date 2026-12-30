@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../app/backend_status.dart';
+
 const roleNames = {
   'admin': 'Administrador del hogar',
   'familiar_principal': 'Miembro de la familia',
@@ -106,7 +108,7 @@ class _AccessPanelState extends State<AccessPanel> {
       '$label solicitud',
       decision == 'aprobada'
           ? '${row['email']} · ${roleNames[row['role']]}\n\n${_impact(row['role'])}'
-          : '${row['email']} necesitará un código nuevo para volver a solicitar acceso.',
+          : '${row['email']} quedará sin acceso. Podrá volver a solicitarlo con un código válido.',
       'Confirmar',
       () async {
         await widget.client.rpc(
@@ -156,7 +158,7 @@ class _AccessPanelState extends State<AccessPanel> {
             Text(
               status == 'pendiente'
                   ? 'El administrador debe aprobar tu acceso como ${roleNames[row!['role']]}. Mientras tanto puedes usar tu bolsillo.'
-                  : 'Pide al administrador un código para tu correo. Al usarlo enviarás una solicitud de acceso al hogar.',
+                  : 'Pide al administrador el código familiar o una invitación para tu correo. Al usarlo enviarás una solicitud de acceso al hogar.',
             ),
             if (status == 'pendiente')
               TextButton(
@@ -179,7 +181,11 @@ class _AccessPanelState extends State<AccessPanel> {
       builder: (context, snapshot) {
         if (snapshot.hasError) {
           return ListTile(
-            title: const Text('No se pudieron cargar las solicitudes.'),
+            title: Text(
+              schemaUnavailable(snapshot.error)
+                  ? 'Falta activar las solicitudes en Supabase.'
+                  : 'No se pudieron cargar las solicitudes.',
+            ),
             trailing: TextButton(
               onPressed: widget.refresh,
               child: const Text('Reintentar'),
@@ -244,23 +250,26 @@ class _AccessPanelState extends State<AccessPanel> {
                   ListTile(
                     title: Text(member['display_name']),
                     subtitle: Text(roleNames[member['role']]!),
-                    trailing: PopupMenuButton<String>(
-                      enabled: !busy,
-                      tooltip: 'Gestionar integrante',
-                      onSelected: (choice) => _change(member, choice),
-                      itemBuilder: (_) => [
-                        for (final entry in roleNames.entries)
-                          if (entry.key != member['role'])
-                            PopupMenuItem(
-                              value: entry.key,
-                              child: Text(entry.value),
-                            ),
-                        const PopupMenuItem(
-                          value: 'remove',
-                          child: Text('Retirar del hogar'),
-                        ),
-                      ],
-                    ),
+                    trailing: member['role'] == 'admin'
+                        ? const Icon(Icons.verified_user_outlined)
+                        : PopupMenuButton<String>(
+                            enabled: !busy,
+                            tooltip: 'Gestionar integrante',
+                            onSelected: (choice) => _change(member, choice),
+                            itemBuilder: (_) => [
+                              for (final entry in roleNames.entries)
+                                if (entry.key != 'admin' &&
+                                    entry.key != member['role'])
+                                  PopupMenuItem(
+                                    value: entry.key,
+                                    child: Text(entry.value),
+                                  ),
+                              const PopupMenuItem(
+                                value: 'remove',
+                                child: Text('Retirar del hogar'),
+                              ),
+                            ],
+                          ),
                   ),
               ],
             ),

@@ -5,6 +5,9 @@ import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'pocket_panel.dart';
+import 'family_feed.dart';
+import 'avatar.dart';
+import 'app/backend_status.dart';
 import 'features/memberships/access_panel.dart';
 import 'features/memberships/profile_dialog.dart';
 
@@ -43,20 +46,199 @@ class _HouseholdPageState extends State<HouseholdPage> {
 
   late Future<Map<String, dynamic>?> _membership = _loadMembership();
 
+  Map<String, String> names = {};
+  String? chosen;
+  int revision = 0;
+  late Future<Map<String, dynamic>> profile = _profile();
+  late Future<bool> unread = _unread();
+
+  Future<Map<String, dynamic>> _profile() async {
+    try {
+      return await widget.client
+          .from('profiles')
+          .select('display_name,avatar')
+          .eq('user_id', widget.userId)
+          .single()
+          .timeout(const Duration(seconds: 15));
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<bool> _unread() async {
+    try {
+      return (await widget.client
+              .from('notifications')
+              .select('id')
+              .eq('recipient_id', widget.userId)
+              .isFilter('read_at', null)
+              .limit(1)
+              .timeout(const Duration(seconds: 15)))
+          .isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<Map<String, dynamic>?> _loadMembership() async {
-    return widget.client
+    final current = ++revision;
+    final memberships = await widget.client
         .from('family_memberships')
         .select('family_id,role,families(name)')
         .eq('user_id', widget.userId)
         .isFilter('revoked_at', null)
-        .maybeSingle();
+        .order('joined_at')
+        .timeout(const Duration(seconds: 18));
+    final active =
+        memberships.where((m) => m['family_id'] == chosen).firstOrNull ??
+        memberships.firstOrNull;
+    if (current == revision) {
+      names = {
+        for (final m in memberships)
+          m['family_id'] as String: m['families']['name'] as String,
+      };
+      chosen = active?['family_id'];
+    }
+    return active;
   }
 
   void _reload() {
     final updated = _loadMembership();
     setState(() {
       _membership = updated;
+      profile = _profile();
+      unread = _unread();
     });
+  }
+
+  Future<void> _feed({String? familyId}) async {
+    final item = await Navigator.push<Map<String, dynamic>>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => FamilyFeed(
+          client: widget.client,
+          userId: widget.userId,
+          names: names,
+          familyId: familyId,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (item != null && names.containsKey(item['family_id'])) {
+      chosen = item['family_id'];
+      if (item['kind'] == 'mensaje') {
+        await _feed(familyId: chosen);
+        return;
+      }
+    }
+    _reload();
+  }
+
+  Future<void> _createFamily() async {
+    final result = await _askForValue(
+      title: 'Crear familia',
+      label: 'Nombre de la familia',
+      keyboard: TextInputType.name,
+    );
+    if (result == null || !mounted) return;
+    if (result.value.length > 100) {
+      _showStatus('Usa hasta 100 caracteres.');
+      return;
+    }
+    try {
+      final id = await widget.client
+          .rpc<String>('new_family', params: {'p_name': result.value})
+          .timeout(const Duration(seconds: 20));
+      if (!mounted) return;
+      chosen = id;
+      _reload();
+      await _groupCode(id, result.value);
+    } on PostgrestException catch (e) {
+      _showStatus(
+        e.code == '22023'
+            ? e.message
+            : 'No se pudo crear el grupo. Comprueba tus permisos.',
+      );
+    } catch (_) {
+      _showStatus(
+        'No se pudo confirmar el alta. Actualiza el hogar antes de repetir.',
+      );
+    }
+  }
+
+  Future<void> _groupCode(String id, String name, {bool rotate = false}) async {
+    try {
+      final code = await widget.client
+          .rpc<String>(
+            'family_code',
+            params: {'p_family_id': id, 'p_rotate': rotate},
+          )
+          .timeout(const Duration(seconds: 18));
+      if (!mounted) return;
+      final renew = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          scrollable: true,
+          title: Text(name),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.key_rounded, size: 44),
+              SelectableText(
+                code,
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Comparte este código en privado. Cada persona necesitará tu aprobación para entrar como miembro y consultar la economía familiar.',
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Renovar código'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cerrar'),
+            ),
+            FilledButton.icon(
+              icon: const Icon(Icons.copy_rounded),
+              label: const Text('Copiar'),
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: code));
+                if (ctx.mounted) Navigator.pop(ctx);
+                _showStatus('Código copiado.');
+              },
+            ),
+          ],
+        ),
+      );
+      if (renew != true || !mounted) return;
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('¿Renovar el código?'),
+          content: Text(
+            'El código anterior de $name dejará de funcionar. Las solicitudes enviadas se conservan.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Renovar'),
+            ),
+          ],
+        ),
+      );
+      if (ok == true && mounted) await _groupCode(id, name, rotate: true);
+    } catch (_) {
+      _showStatus('No pudimos consultar el código de esta familia.');
+    }
   }
 
   Future<void> _useInvitation() async {
@@ -166,6 +348,17 @@ class _HouseholdPageState extends State<HouseholdPage> {
     }
   }
 
+  Future<void> _editProfile() async {
+    try {
+      if (await editProfile(context, widget.client, widget.userId) && mounted) {
+        _reload();
+        _showStatus('Perfil guardado.');
+      }
+    } catch (_) {
+      _showStatus('No se pudo acceder al perfil. Intenta de nuevo.');
+    }
+  }
+
   Future<void> _signOut() async {
     try {
       await widget.client.auth.signOut();
@@ -179,21 +372,30 @@ class _HouseholdPageState extends State<HouseholdPage> {
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Raíces'),
+        title: const Text(
+          'Raíces',
+          style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: -0.8),
+        ),
         actions: [
           IconButton(
+            tooltip: 'Avisos',
+            onPressed: () => _feed(),
+            icon: FutureBuilder(
+              future: unread,
+              builder: (_, s) => Badge(
+                isLabelVisible: s.data == true,
+                child: const Icon(Icons.notifications_rounded),
+              ),
+            ),
+          ),
+          IconButton(
             tooltip: 'Mi perfil',
-            icon: const Icon(Icons.account_circle_outlined),
-            onPressed: () async {
-              try {
-                if (await editProfile(context, widget.client, widget.userId) &&
-                    mounted) {
-                  _reload();
-                }
-              } catch (_) {
-                _showStatus('No se pudo acceder al perfil. Intenta de nuevo.');
-              }
-            },
+            icon: FutureBuilder(
+              future: profile,
+              builder: (_, s) =>
+                  FamilyAvatar(code: s.data?['avatar'], size: 34),
+            ),
+            onPressed: _editProfile,
           ),
           IconButton(
             tooltip: 'Actualizar hogar',
@@ -215,6 +417,25 @@ class _HouseholdPageState extends State<HouseholdPage> {
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 40),
             children: [
               FutureBuilder(
+                future: profile,
+                builder: (_, s) {
+                  if (s.data?['avatar'] == null ||
+                      s.data?['display_name'] != null) {
+                    return const SizedBox.shrink();
+                  }
+                  return Card(
+                    color: theme.colorScheme.tertiaryContainer,
+                    child: ListTile(
+                      onTap: _editProfile,
+                      leading: FamilyAvatar(code: s.data?['avatar']),
+                      title: const Text('Crea tu avatar'),
+                      subtitle: const Text('Elige tu nombre y tu estilo'),
+                      trailing: const Icon(Icons.auto_awesome_rounded),
+                    ),
+                  );
+                },
+              ),
+              FutureBuilder(
                 future: _membership,
                 builder: (context, snapshot) {
                   final membership = snapshot.data;
@@ -223,7 +444,16 @@ class _HouseholdPageState extends State<HouseholdPage> {
                   }
                   if (snapshot.hasError) {
                     return ListTile(
-                      title: const Text('No se pudo consultar el hogar'),
+                      title: Text(
+                        schemaUnavailable(snapshot.error)
+                            ? 'Falta configurar el hogar en Supabase'
+                            : 'No se pudo consultar el hogar',
+                      ),
+                      subtitle: schemaUnavailable(snapshot.error)
+                          ? const Text(
+                              'El administrador del proyecto debe aplicar las migraciones para activar las solicitudes y los permisos.',
+                            )
+                          : null,
                       trailing: TextButton(
                         onPressed: _reload,
                         child: const Text('Reintentar'),
@@ -233,18 +463,46 @@ class _HouseholdPageState extends State<HouseholdPage> {
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if (names.length > 1)
+                        DropdownButton<String>(
+                          isExpanded: true,
+                          value: chosen,
+                          items: [
+                            for (final entry in names.entries)
+                              DropdownMenuItem(
+                                value: entry.key,
+                                child: Text(
+                                  entry.value,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                          ],
+                          onChanged: (id) {
+                            chosen = id;
+                            _reload();
+                          },
+                        ),
                       Card(
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(24),
+                        ),
                         color: theme.colorScheme.primaryContainer,
                         child: ListTile(
-                          leading: const Icon(Icons.home_outlined),
+                          leading: const CircleAvatar(
+                            backgroundColor: Color(0xffffd67d),
+                            child: Icon(
+                              Icons.cottage_rounded,
+                              color: Color(0xff553274),
+                            ),
+                          ),
                           title: Text(
                             membership == null
-                                ? 'Invitación al hogar'
+                                ? 'Únete a tu familia'
                                 : (membership['families'] as Map)['name']
                                       as String,
                           ),
                           subtitle: membership == null
-                              ? null
+                              ? const Text('Pide el código al administrador.')
                               : Text(
                                   roleNames[membership['role']] ?? 'Integrante',
                                 ),
@@ -263,6 +521,36 @@ class _HouseholdPageState extends State<HouseholdPage> {
                               : null,
                         ),
                       ),
+                      if (membership != null) ...[
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: [
+                            FilledButton.icon(
+                              onPressed: () =>
+                                  _feed(familyId: membership['family_id']),
+                              icon: const Icon(Icons.forum_rounded),
+                              label: const Text('Chat familiar'),
+                            ),
+                            if (membership['role'] == 'admin') ...[
+                              FilledButton.tonalIcon(
+                                onPressed: () => _groupCode(
+                                  membership['family_id'],
+                                  membership['families']['name'],
+                                ),
+                                icon: const Icon(Icons.key_rounded),
+                                label: const Text('Código familiar'),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: _createFamily,
+                                icon: const Icon(Icons.group_add_rounded),
+                                label: const Text('Crear familia'),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ],
                       if (membership == null || membership['role'] == 'admin')
                         AccessPanel(
                           key: ObjectKey(_membership),
@@ -327,7 +615,9 @@ class _InvitationDialogState extends State<_InvitationDialog> {
                   return 'Escribe el correo.';
                 }
                 if (!widget.needsRole && _value.isEmpty) {
-                  return 'Escribe el código.';
+                  return widget.keyboard == TextInputType.name
+                      ? 'Escribe el nombre.'
+                      : 'Escribe el código.';
                 }
                 return null;
               },

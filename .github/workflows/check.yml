@@ -31,7 +31,7 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
-      - run: flutter build web --no-wasm-dry-run --dart-define-from-file=config/example.json
+      - run: flutter build web --no-wasm-dry-run
       - name: Compilar APK de prueba
         env:
           PUBLIC_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
@@ -39,10 +39,11 @@ jobs:
           if [[ "$PUBLIC_KEY" == sb_publishable_* ]]; then
             flutter build apk --debug --dart-define=SUPABASE_URL=https://wxmgnnivvuujfhwdpveh.supabase.co --dart-define=SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY"
           else
-            flutter build apk --debug --dart-define-from-file=config/example.json
+            flutter build apk --debug
           fi
       - uses: actions/upload-artifact@v4
+        if: startsWith(vars.SUPABASE_PUBLISHABLE_KEY, 'sb_publishable_')
         with:
-          name: raices-debug-${{ vars.SUPABASE_PUBLISHABLE_KEY && 'configurada' || 'ejemplo' }}
+          name: raices-debug-configurada
           path: build/app/outputs/flutter-apk/app-debug.apk
           if-no-files-found: error

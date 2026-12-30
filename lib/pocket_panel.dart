@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 
+import 'app/backend_status.dart';
+
 class PocketPanel extends StatefulWidget {
   const PocketPanel({super.key, required this.client, required this.userId});
 
@@ -54,10 +56,18 @@ class _PocketPanelState extends State<PocketPanel> {
                 style: Theme.of(context).textTheme.headlineSmall,
               ),
             ),
-            IconButton.filled(
-              tooltip: 'Registrar movimiento',
-              onPressed: _addMovement,
-              icon: const Icon(Icons.add_rounded),
+            IconButton(
+              tooltip: 'Actualizar bolsillo',
+              onPressed: _reload,
+              icon: const Icon(Icons.refresh_rounded),
+            ),
+            FutureBuilder(
+              future: _movements,
+              builder: (context, snapshot) => IconButton.filled(
+                tooltip: 'Registrar movimiento',
+                onPressed: snapshot.hasData ? _addMovement : null,
+                icon: const Icon(Icons.add_rounded),
+              ),
             ),
           ],
         ),
@@ -70,7 +80,11 @@ class _PocketPanelState extends State<PocketPanel> {
             }
             if (snapshot.hasError) {
               return ListTile(
-                title: const Text('No se pudieron consultar tus movimientos.'),
+                title: Text(
+                  schemaUnavailable(snapshot.error)
+                      ? 'El bolsillo estará disponible cuando se configure Supabase.'
+                      : 'No se pudieron consultar tus movimientos.',
+                ),
                 trailing: TextButton(
                   onPressed: _reload,
                   child: const Text('Reintentar'),
@@ -148,22 +162,29 @@ class _AddMovementDialogState extends State<_AddMovementDialog> {
       _error = null;
     });
     try {
-      await widget.client.from('personal_transactions').insert({
-        'operation_id': _operationId,
-        'kind': _kind,
-        'concept': _concept,
-        'amount_cop': _amount,
-      });
+      final saved = await widget.client
+          .from('personal_transactions')
+          .insert({
+            'operation_id': _operationId,
+            'kind': _kind,
+            'concept': _concept,
+            'amount_cop': _amount,
+          })
+          .select('id,operation_id')
+          .single();
+      if (saved['operation_id'] != _operationId) {
+        throw StateError('No se confirmó el registro');
+      }
       if (mounted) Navigator.pop(context, true);
     } on PostgrestException catch (error) {
       if (!mounted) return;
-      if (error.code == '23505') {
-        Navigator.pop(context, true);
-      } else {
-        setState(
-          () => _error = 'No se pudo guardar el movimiento. Revisa los datos.',
-        );
-      }
+      setState(
+        () => _error = error.code == '23505'
+            ? 'La operación ya existe. Cierra el formulario y actualiza el bolsillo.'
+            : schemaUnavailable(error)
+            ? 'Falta activar el bolsillo en Supabase.'
+            : 'No se pudo guardar el movimiento. Revisa tus datos y tu sesión.',
+      );
     } catch (_) {
       if (mounted) {
         setState(() => _error = 'No se pudo guardar. Vuelve a intentar.');
