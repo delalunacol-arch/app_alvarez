@@ -1,3 +1,6 @@
+import 'workspace/app_shell.dart';
+import 'workspace/forms.dart';
+
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -368,47 +371,76 @@ class _HouseholdPageState extends State<HouseholdPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => FutureBuilder(
+    future: _membership,
+    builder: (_, s) {
+      final m = s.data;
+      if (m == null) return _management(context, false);
+      final home = HomeData(
+        widget.client,
+        m['family_id'],
+        widget.userId,
+        m['families']['name'],
+        m['role'],
+      );
+      return AppShell(
+        key: ValueKey('${home.id}:${home.role}'),
+        home: home,
+        management: _management(context, true),
+        profile: profile,
+        unread: unread,
+        editProfile: _editProfile,
+        notices: () => _feed(),
+        logout: _signOut,
+      );
+    },
+  );
+  Widget _management(BuildContext context, bool embedded) {
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(
-        title: const Text(
-          'Raíces',
-          style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: -0.8),
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'Avisos',
-            onPressed: () => _feed(),
-            icon: FutureBuilder(
-              future: unread,
-              builder: (_, s) => Badge(
-                isLabelVisible: s.data == true,
-                child: const Icon(Icons.notifications_rounded),
+      appBar: embedded
+          ? null
+          : AppBar(
+              title: const Text(
+                'Raíces',
+                style: TextStyle(
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: -0.8,
+                ),
               ),
+              actions: [
+                IconButton(
+                  tooltip: 'Avisos',
+                  onPressed: () => _feed(),
+                  icon: FutureBuilder(
+                    future: unread,
+                    builder: (_, s) => Badge(
+                      isLabelVisible: s.data == true,
+                      child: const Icon(Icons.notifications_rounded),
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Mi perfil',
+                  icon: FutureBuilder(
+                    future: profile,
+                    builder: (_, s) =>
+                        FamilyAvatar(code: s.data?['avatar'], size: 34),
+                  ),
+                  onPressed: _editProfile,
+                ),
+                IconButton(
+                  tooltip: 'Actualizar hogar',
+                  onPressed: _reload,
+                  icon: const Icon(Icons.refresh_rounded),
+                ),
+                IconButton(
+                  tooltip: 'Cerrar sesión',
+                  onPressed: _signOut,
+                  icon: const Icon(Icons.logout_rounded),
+                ),
+              ],
             ),
-          ),
-          IconButton(
-            tooltip: 'Mi perfil',
-            icon: FutureBuilder(
-              future: profile,
-              builder: (_, s) =>
-                  FamilyAvatar(code: s.data?['avatar'], size: 34),
-            ),
-            onPressed: _editProfile,
-          ),
-          IconButton(
-            tooltip: 'Actualizar hogar',
-            onPressed: _reload,
-            icon: const Icon(Icons.refresh_rounded),
-          ),
-          IconButton(
-            tooltip: 'Cerrar sesión',
-            onPressed: _signOut,
-            icon: const Icon(Icons.logout_rounded),
-          ),
-        ],
-      ),
       body: Align(
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
@@ -564,7 +596,8 @@ class _HouseholdPageState extends State<HouseholdPage> {
                 },
               ),
               const SizedBox(height: 28),
-              PocketPanel(client: widget.client, userId: widget.userId),
+              if (!embedded)
+                PocketPanel(client: widget.client, userId: widget.userId),
             ],
           ),
         ),

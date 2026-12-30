@@ -73,9 +73,29 @@ assert.equal(profile.avatar,'12001');
 await request('/rest/v1/personal_transactions',member.token,
   {operation_id:randomUUID(),concept:'Compra ficticia',kind:'gasto',amount_cop:30000});
 assert.deepEqual(await rows('personal_transactions?select=id',admin.token),[]);
+// Exercise Storage, financial RPCs and alarm delivery against the local Auth users.
+const operation=randomUUID();
+const receiptPath=home.id+'/'+member.id+'/'+operation+'.jpg';
+const upload=await fetch(root+'/storage/v1/object/raices-evidence/'+receiptPath,{method:'POST',
+ headers:{apikey:publicKey,Authorization:'Bearer '+member.token,'Content-Type':'image/jpeg'},body:Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2Q==','base64')});
+assert.ok(upload.ok,'El integrante puede subir el comprobante a su propia ruta');
+const params={p_id:operation,p_family:home.id,p_kind:'aporte',p_amount:40000,p_category:'Otros',p_concept:'Aporte ficticio',p_evidence:'factura_oficial',p_note:'',p_pocket:true};
+await rpc('record_operation',member.token,params);
+await rpc('record_operation',member.token,params);
+assert.equal((await rows('household_movements?select=amount',admin.token))[0].amount,40000);
+assert.deepEqual(await rows('receipts?select=id',outsider.token),[]);
+await request('/rest/v1/family_alarms',member.token,{family_id:home.id,target_scope:'usuario',target_user_id:admin.id,title:'Prueba',message:'Alarma local',urgency:'importante'});
+const [alarm]=await rows('family_alarms?select=id,status',admin.token);
+assert.equal(alarm.status,'activa');
+assert.deepEqual(await rows('family_alarms?select=id',outsider.token),[]);
+await rpc('answer_alarm',admin.token,{p_id:alarm.id,p_reply:'Voy en camino'});
+assert.equal((await rows('family_alarms?select=status',member.token))[0].status,'atendida');
+await rpc('set_household_member_role',admin.token,{p_family_id:home.id,p_user_id:member.id,p_new_role:'familiar_secundario'});
+assert.deepEqual(await rows('household_movements?select=id',member.token),[]);
+assert.deepEqual(await rows('family_plans?select=id',member.token),[]);
 await rpc('set_household_member_role',admin.token,
   {p_family_id:home.id,p_user_id:member.id,p_new_role:null});
 assert.deepEqual(await rows('families?select=id',member.token),[]);
-assert.equal((await rows('personal_transactions?select=id',member.token)).length,1);
+assert.equal((await rows('personal_transactions?select=id',member.token)).length,2);
 assert.deepEqual(await rows('chat_messages?select=id',member.token),[]);
 console.log('Auth y PostgREST locales verificaron solicitud, aprobación, revocación y bolsillo.');

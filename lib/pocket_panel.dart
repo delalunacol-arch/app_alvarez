@@ -1,3 +1,5 @@
+import 'retro_sound.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -111,6 +113,9 @@ class _PocketPanelState extends State<PocketPanel> {
                       movement['kind'] == 'ingreso'
                           ? Icons.south_west_rounded
                           : Icons.north_east_rounded,
+                      color: movement['kind'] == 'ingreso'
+                          ? const Color(0xff5e8c61)
+                          : const Color(0xffc67d4b),
                     ),
                     title: Text(movement['concept'] as String),
                     subtitle: Text(
@@ -172,6 +177,7 @@ class _AddMovementDialogState extends State<_AddMovementDialog> {
           })
           .select('id,operation_id')
           .single();
+      retro.play(_kind == 'ingreso' ? 'coin_income' : 'expense_boop');
       if (saved['operation_id'] != _operationId) {
         throw StateError('No se confirmó el registro');
       }

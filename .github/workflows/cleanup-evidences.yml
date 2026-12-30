@@ -1,0 +1,22 @@
+name: Limpieza de evidencias
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        type: boolean
+        default: true
+permissions: {}
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Procesar evidencias vencidas
+        env:
+          CLEANUP_URL: ${{ secrets.CLEANUP_URL }}
+          CLEANUP_SECRET: ${{ secrets.CLEANUP_SECRET }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
+        run: |
+          test -n "$CLEANUP_URL" && test -n "$CLEANUP_SECRET"
+          curl --fail-with-body --silent --show-error --max-time 120 -H "x-cleanup-secret: $CLEANUP_SECRET" -H 'Content-Type: application/json' --data "{\"dry_run\":$DRY_RUN}" "$CLEANUP_URL"

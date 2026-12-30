@@ -33,6 +33,28 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+  testWidgets(
+    'Inicio calcula entradas, aportes y balance sin duplicar aportes',
+    (tester) async {
+      final api = HouseholdApi(admin: true);
+      await api.open(tester, manage: false);
+      expect(find.text('COP 140.000'), findsOneWidget);
+      expect(find.text('COP 110.000'), findsOneWidget);
+      expect(find.text('COP 40.000'), findsWidgets);
+      expect(find.text('Crear familia'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+  testWidgets('El invitado abre eventos sin consultar economía', (
+    tester,
+  ) async {
+    final api = HouseholdApi(admin: false, guest: true);
+    await api.open(tester, manage: false);
+    expect(find.text('Crear evento'), findsOneWidget);
+    expect(api.ledgerReads, 0);
+    expect(find.text('Movimientos'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
   testWidgets('El titular puede crear y seleccionar un segundo grupo', (
     tester,
   ) async {
@@ -117,14 +139,19 @@ void main() {
 }
 
 class HouseholdApi {
-  HouseholdApi({required this.admin, this.missingSchema = false});
+  HouseholdApi({
+    required this.admin,
+    this.missingSchema = false,
+    this.guest = false,
+  });
   final bool missingSchema;
-  final bool admin;
+  final bool admin, guest;
+  int ledgerReads = 0;
   String? name;
   Map<String, dynamic>? profile;
   String? token;
   Map<String, dynamic>? decision;
-  Future<void> open(WidgetTester tester) async {
+  Future<void> open(WidgetTester tester, {bool manage = true}) async {
     final client = (await tester.runAsync(
       () => Future.value(
         SupabaseClient(
@@ -151,6 +178,28 @@ class HouseholdApi {
                 if (request.method == 'PATCH') {
                   profile = jsonDecode(request.body);
                 }
+              case 'month_backed_up':
+                response = false;
+              case 'household_movements':
+                ledgerReads++;
+                response = [
+                  for (final k in [
+                    ('ingreso', 100000),
+                    ('aporte', 40000),
+                    ('gasto', 30000),
+                  ])
+                    {
+                      'kind': k.$1,
+                      'amount': k.$2,
+                      'author': 'persona',
+                      'category': 'Otros',
+                      'voided': false,
+                    },
+                ];
+              case 'activities':
+              case 'family_plans':
+              case 'visible_avatars':
+              case 'family_alarms':
               case 'notifications':
                 response = [];
               case 'new_family':
@@ -159,11 +208,11 @@ class HouseholdApi {
               case 'family_code':
                 response = 'FICTICIO12345678';
               case 'family_memberships':
-                response = admin
+                response = admin || guest
                     ? [
                         {
                           'family_id': 'casa',
-                          'role': 'admin',
+                          'role': guest ? 'familiar_secundario' : 'admin',
                           'families': {'name': 'Hogar A'},
                         },
                         if (name != null)
@@ -215,5 +264,12 @@ class HouseholdApi {
       ),
     );
     await tester.pumpAndSettle();
+    if (admin && manage) {
+      await tester.tap(find.text('Menú').last);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Mi hogar'));
+      await tester.tap(find.text('Mi hogar'));
+      await tester.pumpAndSettle();
+    }
   }
 }

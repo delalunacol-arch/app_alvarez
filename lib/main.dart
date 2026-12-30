@@ -1,3 +1,5 @@
+import 'retro_sound.dart';
+
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -26,6 +28,7 @@ Future<void> main() async {
   }
 
   final preferences = await SharedPreferences.getInstance();
+  retro.initialize(preferences);
   await Supabase.initialize(url: _url, publishableKey: _key);
   runApp(
     ProviderScope(
@@ -73,13 +76,13 @@ class _RaicesAppState extends State<RaicesApp> {
     final light = ThemeData(
       inputDecorationTheme: fields,
       colorScheme: ColorScheme.fromSeed(
-        seedColor: const Color(0xFF00695E),
-        primary: const Color(0xFF00695E),
-        primaryContainer: const Color(0xffb8f2dd),
+        seedColor: const Color(0xFF2D5A43),
+        primary: const Color(0xFF2D5A43),
+        primaryContainer: const Color(0xffDCECE1),
         surface: const Color(0xFFFFFFFF),
       ),
-      scaffoldBackgroundColor: const Color(0xfff6f5fc),
-      appBarTheme: const AppBarTheme(backgroundColor: Color(0xfff6f5fc)),
+      scaffoldBackgroundColor: const Color(0xffF6F7F2),
+      appBarTheme: const AppBarTheme(backgroundColor: Color(0xffF6F7F2)),
       filledButtonTheme: buttons,
       useMaterial3: true,
     );
@@ -101,21 +104,25 @@ class _RaicesAppState extends State<RaicesApp> {
         ),
       );
     }
-    return MaterialApp.router(
-      title: 'Raíces',
-      debugShowCheckedModeBanner: false,
-      routerConfig: _router,
-      theme: light,
-      darkTheme: ThemeData(
-        inputDecorationTheme: fields,
-        filledButtonTheme: buttons,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF00695E),
-          brightness: Brightness.dark,
-          surface: const Color(0xff202935),
+    return ListenableBuilder(
+      listenable: retro,
+      builder: (_, _) => MaterialApp.router(
+        themeMode: retro.theme,
+        title: 'Raíces',
+        debugShowCheckedModeBanner: false,
+        routerConfig: _router,
+        theme: light,
+        darkTheme: ThemeData(
+          inputDecorationTheme: fields,
+          filledButtonTheme: buttons,
+          colorScheme: ColorScheme.fromSeed(
+            seedColor: const Color(0xFF2D5A43),
+            brightness: Brightness.dark,
+            surface: const Color(0xff1D2520),
+          ),
+          scaffoldBackgroundColor: const Color(0xff141A16),
+          useMaterial3: true,
         ),
-        scaffoldBackgroundColor: const Color(0xff131b24),
-        useMaterial3: true,
       ),
     );
   }

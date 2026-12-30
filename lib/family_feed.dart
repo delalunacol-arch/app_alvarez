@@ -6,6 +6,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'avatar.dart';
 
 const _actions = {
+  'alarma': 'envió una alarma',
+  'evento': 'colaboró en un evento',
   'mensaje': 'envió un mensaje',
   'solicitud': 'solicitó entrar a la familia',
   'aprobada': 'aprobó tu solicitud',
@@ -18,10 +20,12 @@ class FamilyFeed extends StatefulWidget {
     required this.client,
     required this.userId,
     this.familyId,
+    this.embedded = false,
     this.names = const {},
   });
   final SupabaseClient client;
   final String userId;
+  final bool embedded;
   final String? familyId;
   final Map<String, String> names;
   @override
@@ -132,16 +136,18 @@ class _FamilyFeedState extends State<FamilyFeed> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: Text(chat ? 'Chat familiar' : 'Avisos'),
-      actions: [
-        IconButton(
-          onPressed: reload,
-          tooltip: 'Actualizar',
-          icon: const Icon(Icons.refresh_rounded),
-        ),
-      ],
-    ),
+    appBar: widget.embedded
+        ? null
+        : AppBar(
+            title: Text(chat ? 'Chat familiar' : 'Avisos'),
+            actions: [
+              IconButton(
+                onPressed: reload,
+                tooltip: 'Actualizar',
+                icon: const Icon(Icons.refresh_rounded),
+              ),
+            ],
+          ),
     body: SafeArea(
       child: Center(
         child: ConstrainedBox(

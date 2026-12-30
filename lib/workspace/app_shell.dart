@@ -1,0 +1,330 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../avatar.dart';
+import '../family_feed.dart';
+import '../pocket_panel.dart';
+import '../retro_sound.dart';
+import 'activities.dart';
+import 'alarms.dart';
+import 'dashboard.dart';
+import 'forms.dart';
+
+const icons = <String, IconData>{
+  'Inicio': Icons.dashboard_rounded,
+  'Movimientos': Icons.swap_vert,
+  'Eventos': Icons.event_available,
+  'Bolsillo': Icons.account_balance_wallet_outlined,
+  'Menú': Icons.grid_view_rounded,
+  'Chat': Icons.chat_bubble_outline,
+  'Compras': Icons.shopping_basket_outlined,
+  'Alarmas': Icons.notifications_active,
+  'Recordatorios': Icons.calendar_month,
+  'El Bosque': Icons.forest,
+  'Reportes': Icons.description_outlined,
+  'Mi hogar': Icons.cottage_outlined,
+  'Auditoría': Icons.history,
+  'Storage': Icons.storage,
+  'Perfil y avatar': Icons.face,
+  'Sonidos y apariencia': Icons.tune,
+  'Cerrar sesión': Icons.logout,
+};
+List<String> destinations(String role) => role == 'familiar_secundario'
+    ? ['Eventos', 'Chat', 'Compras', 'Bolsillo', 'Menú']
+    : ['Inicio', 'Movimientos', 'Eventos', 'Bolsillo', 'Menú'];
+
+class AppShell extends StatefulWidget {
+  const AppShell({
+    super.key,
+    required this.home,
+    required this.management,
+    required this.profile,
+    required this.unread,
+    required this.editProfile,
+    required this.notices,
+    required this.logout,
+  });
+  final HomeData home;
+  final Widget management;
+  final Future<RowData> profile;
+  final Future<bool> unread;
+  final VoidCallback editProfile, notices, logout;
+  @override
+  State<AppShell> createState() => _AppShellState();
+}
+
+class _AppShellState extends State<AppShell> {
+  HomeData get home => widget.home;
+  late String view = destinations(home.role).first;
+  bool menu = false;
+  bool createEvent = false;
+  void go(String next) {
+    retro.play(menu || next == 'Menú' ? 'menu_swoosh' : 'tap_blip');
+    setState(() {
+      menu = next == 'Menú' && !menu;
+      createEvent = next == 'Crear evento';
+      if (next != 'Menú') view = createEvent ? 'Eventos' : next;
+    });
+  }
+
+  Future<void> select(String next) async {
+    if (next == 'Cerrar sesión') {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('¿Cerrar sesión?'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Volver'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Cerrar sesión'),
+            ),
+          ],
+        ),
+      );
+      if (ok == true && mounted) {
+        await retro.play('logout_bye');
+        widget.logout();
+      }
+      return;
+    }
+    if (next == 'Perfil y avatar') {
+      widget.editProfile();
+      return;
+    }
+    go(next);
+  }
+
+  @override
+  Widget build(BuildContext context) => AlarmCenter(
+    home: home,
+    chat: () => go('Chat'),
+    builder: (rows, active) {
+      final items = destinations(home.role);
+      final body = menu
+          ? AnimatedAppMenu(home: home, select: select)
+          : switch (view) {
+              'Mi hogar' => widget.management,
+              'Bolsillo' => ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  PocketPanel(
+                    key: ValueKey(pocketRevision),
+                    client: home.client,
+                    userId: home.uid,
+                  ),
+                  if (home.financial)
+                    OutlinedButton(
+                      onPressed: () async {
+                        try {
+                          if (await movement(context, home, pocket: true) &&
+                              mounted) {
+                            setState(() => pocketRevision++);
+                          }
+                        } catch (e) {
+                          if (context.mounted) showFailure(context, e);
+                        }
+                      },
+                      child: const Text('Convertir en aporte familiar'),
+                    ),
+                ],
+              ),
+              'Eventos' || 'Recordatorios' || 'Compras' => ActivityScreen(
+                key: ValueKey(view),
+                home: home,
+                view: view,
+                createOnOpen: createEvent,
+              ),
+              'Alarmas' => AlarmHistory(home: home, rows: rows),
+              'Chat' => FamilyFeed(
+                client: home.client,
+                userId: home.uid,
+                familyId: home.id,
+                names: {home.id: home.name},
+                embedded: true,
+              ),
+              'Sonidos y apariencia' => ListView(
+                children: const [SoundPanel()],
+              ),
+              _ when home.financial => DashboardScreen(
+                key: ValueKey(view),
+                home: home,
+                view: view,
+                go: go,
+              ),
+              _ => widget.management,
+            };
+      final index = menu
+          ? items.length - 1
+          : !items.contains(view)
+          ? items.length - 1
+          : items.indexOf(view);
+      final wide = MediaQuery.sizeOf(context).width >= 850;
+      return PopScope(
+        canPop: !menu,
+        onPopInvokedWithResult: (popped, _) {
+          if (!popped && menu) go('Menú');
+        },
+        child: Scaffold(
+          appBar: AppBar(
+            title: Text(menu ? 'Menú' : view),
+            actions: [
+              IconButton(
+                tooltip: 'Avisos',
+                onPressed: widget.notices,
+                icon: FutureBuilder(
+                  future: widget.unread,
+                  builder: (_, s) => Badge(
+                    isLabelVisible: s.data == true,
+                    child: const Icon(Icons.notifications_none),
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Alarmas',
+                onPressed: () => go('Alarmas'),
+                icon: Badge(
+                  isLabelVisible: active,
+                  child: Icon(
+                    active
+                        ? Icons.notifications_active
+                        : Icons.add_alert_outlined,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Mi perfil',
+                onPressed: widget.editProfile,
+                icon: FutureBuilder(
+                  future: widget.profile,
+                  builder: (_, s) =>
+                      FamilyAvatar(code: s.data?['avatar'], size: 32),
+                ),
+              ),
+            ],
+          ),
+          body: Row(
+            children: [
+              if (wide)
+                NavigationRail(
+                  labelType: NavigationRailLabelType.all,
+                  selectedIndex: index,
+                  onDestinationSelected: (i) => go(items[i]),
+                  destinations: [
+                    for (final i in items)
+                      NavigationRailDestination(
+                        icon: Icon(icons[i]),
+                        label: Text(i),
+                      ),
+                  ],
+                ),
+              Expanded(
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 980),
+                    child: body,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          bottomNavigationBar: wide
+              ? null
+              : NavigationBar(
+                  selectedIndex: index,
+                  onDestinationSelected: (i) => go(items[i]),
+                  destinations: [
+                    for (final i in items)
+                      NavigationDestination(icon: Icon(icons[i]), label: i),
+                  ],
+                ),
+        ),
+      );
+    },
+  );
+  int pocketRevision = 0;
+}
+
+class AnimatedAppMenu extends StatelessWidget {
+  const AnimatedAppMenu({super.key, required this.home, required this.select});
+  final HomeData home;
+  final ValueChanged<String> select;
+  @override
+  Widget build(BuildContext context) {
+    final groups = {
+      'Colaboración': [
+        'Eventos',
+        'Chat',
+        'Alarmas',
+        'Recordatorios',
+        'Compras',
+      ],
+      if (home.financial)
+        'Economía y reportes': [
+          'Inicio',
+          'Movimientos',
+          'El Bosque',
+          if (home.admin) 'Reportes',
+        ],
+      'Mi hogar y administración': [
+        'Mi hogar',
+        if (home.admin) ...['Auditoría', 'Storage'],
+      ],
+      'Ajustes y cuenta': [
+        'Bolsillo',
+        'Perfil y avatar',
+        'Sonidos y apariencia',
+        'Cerrar sesión',
+      ],
+    };
+    var index = 0;
+    return ListView(
+      padding: const EdgeInsets.all(18),
+      children: [
+        for (final group in groups.entries) ...[
+          Text(group.key, style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              for (final name in group.value)
+                TweenAnimationBuilder<double>(
+                  duration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : Duration(milliseconds: 300 + 18 * index++),
+                  curve: Interval(
+                    .015 * index,
+                    .78 + .008 * index,
+                    curve: Curves.easeOutCubic,
+                  ),
+                  tween: Tween(begin: 0, end: 1),
+                  builder: (_, v, child) => Opacity(
+                    opacity: v,
+                    child: Transform.translate(
+                      offset: Offset(14 * (1 - v), 0),
+                      child: Transform.scale(
+                        scale: .96 + .04 * v,
+                        child: child,
+                      ),
+                    ),
+                  ),
+                  child: ActionChip(
+                    avatar: Icon(icons[name], size: 19),
+                    label: Text(name),
+                    onPressed: () => select(name),
+                    backgroundColor: name == 'Cerrar sesión'
+                        ? Theme.of(context).colorScheme.errorContainer
+                        : null,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 22),
+        ],
+      ],
+    );
+  }
+}

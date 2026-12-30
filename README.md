@@ -93,9 +93,35 @@ npx supabase@3.8.0 db push --dry-run
 
 Con revisión y autorización del responsable, `npx supabase@3.8.0 db push` aplica las pendientes. Comprueba que la lista local y remota coincidan antes de crear el primer administrador.
 
-## Estado de verificación
+## Dashboard, actividades y alarmas · 0.4.0
 
-Para recuperar el acceso, usa **Ya tengo contraseña → Olvidé mi contraseña** y abre el último enlace en el teléfono que lo solicitó. En Authentication → URL Configuration permite `co.proyectoshogar.raices://auth/callback` para Android y la URL base de la web con barra final si se despliega esa versión.
+Los miembros internos comienzan en **Inicio** y los invitados externos en **Eventos**. La barra inferior se convierte en navegación lateral en pantallas anchas. **Menú → Mi hogar** contiene invitaciones, códigos, selector de familia y aprobación de solicitudes. **Menú → Sonidos y apariencia** permite elegir tema, volumen, silencio o solo alarmas. El cierre de sesión pide confirmación.
+
+En Inicio, cambia de mes para consultar entradas (ingresos externos más aportes), gastos, balance y aportes por integrante en COP. **El Bosque** reúne las reservas y los límites por categoría. **Movimientos** permite adjuntar una imagen JPEG comprimida y exige una nota para un soporte alternativo. En **Bolsillo**, convertir en aporte registra en una sola transacción un gasto privado y un aporte del hogar. Las colaboraciones de **Eventos** tienen su propia contabilidad. Un gasto de **Compras** o **Recordatorios** cierra el ítem con soporte y el servicio recurrente genera su próxima ocurrencia.
+
+El administrador puede corregir monto y concepto o anular con motivo en Movimientos. El servidor mantiene el historial y comprueba la versión. Para aportes originados en el bolsillo solo están habilitadas las correcciones que conservan la contrapartida privada. **Reportes** genera el PDF o el libro XLSX del mes y registra la revisión después de la entrega al dispositivo. El PDF descarga las imágenes bajo la sesión del administrador e identifica los soportes ya purgados.
+
+### Probar con dos cuentas ficticias
+
+1. Inicia Supabase local con Docker, aplica todas las migraciones y crea dos cuentas de prueba. Usa las instrucciones de alta e invitación. Para probar el alta de grupos configura el titular ficticio como indica la prueba SQL de propietario.
+2. En web ejecuta `flutter run -d chrome --dart-define=RAICES_LOCAL=true --dart-define=SUPABASE_URL=http://127.0.0.1:54321 --dart-define=SUPABASE_PUBLISHABLE_KEY=CLAVE_LOCAL`. Para Android usa una dirección del equipo accesible desde el dispositivo (10.0.2.2 para Android Emulator) y la clave de la misma instancia.
+3. Abre el mismo hogar con ambas cuentas. Interactúa con **Probar sonidos** en la sesión receptora para habilitar reproducción en el navegador. Desde **Alarmas** envía una alerta importante dirigida a la otra cuenta. Comprueba el borde animado, el sonido y la respuesta. Repite con **todos**, cancela una alarma y prueba el envío diferido. Revisa el historial en ambas sesiones. Cada destinatario responde de forma independiente.
+4. Comprueba el silencio, el volumen y el ajuste de movimiento reducido del sistema. Los doce efectos procedurales se regeneran con `python tool/generate_8bit_sounds.py`. Los WAV mono de 22050 Hz se empaquetan dentro de la app.
+5. Prueba un ingreso de 100.000, un aporte de 40.000 y un gasto de 30.000. Inicio debe mostrar 140.000 de entradas, 110.000 de balance y 40.000 de aportes. Entra como invitado y comprueba que su menú abre Eventos, Chat, Compras, Bolsillo y Menú.
+
+### Entrega con pantalla bloqueada
+
+Realtime entrega alarmas con la app abierta. Android registra el canal de alta importancia `raices_alarmas_urgentes` con vibración y sonido en res/raw. El adaptador `supabase/functions/_shared/alarm_push.ts` prepara el mensaje para FCM HTTP v1. Activar push requiere un proyecto Firebase para el paquete Android, configurar Firebase Messaging y solicitar el permiso de notificaciones, registrar y renovar tokens por usuario/dispositivo y ejecutar el envío desde un servidor con credenciales y verificación de destinatario, horario y estado. En web hacen falta VAPID, HTTPS y un service worker. La reproducción con pantalla bloqueada depende de los permisos, el canal y el sistema operativo.
+
+### Retención de evidencias
+
+El vencimiento ocurre el día 8 del mes siguiente a medianoche en Bogotá. La contabilidad y el historial se conservan. En **Storage** se consulta el consumo registrado del hogar y se puede retener o liberar un soporte con motivo. El endpoint `cleanup-expired-evidences` recibe POST con `{"dry_run":true}` y el encabezado `x-cleanup-secret`. La simulación devuelve el número de candidatos del primer lote. El modo real reclama filas, borra por la API de Storage y confirma la ausencia del objeto antes de marcarlo purgado.
+
+Para activar el calendario en un entorno autorizado, despliega la función, configura `CLEANUP_SECRET` en Supabase y los secretos `CLEANUP_URL` y `CLEANUP_SECRET` en GitHub. El workflow ejecuta a las 05:17 UTC y permite simulación manual. La clave de servicio se usa dentro de la función. Las pruebas SQL usan identidades ficticias y transacciones reversibles.
+
+### Verificación
+
+Usa `npm test`, `flutter analyze`, `flutter test`, `flutter build web` y `flutter build apk --debug`. La integración desechable de GitHub comprueba Auth, Storage, PostgREST y los permisos de roles. La compilación para el proyecto alojado utiliza `--dart-define-from-file=config/hosted.json`.
 
 ### Entrega de correos
 

@@ -69,4 +69,33 @@ do $$begin
  if exists(select 1 from public.chat_messages) or not exists(select 1 from public.notifications where kind='aprobada')
  then raise exception 'Cruce de grupos o aviso ausente'; end if;
 end;$$;
+-- Una cuenta del otro hogar no ve alarmas privadas, aunque conozca el identificador.
+select set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000012',true);
+insert into public.family_alarms(family_id,target_scope,title,message,urgency)
+values(current_setting('raices.home')::uuid,'todos','Prueba','Ayuda ficticia','urgente');
+select set_config('raices.alarm',(select id::text from public.family_alarms),true);
+select set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000013',true);
+do $$begin
+ if exists(select from public.family_alarms) then raise exception 'Alarma ajena visible';end if;
+end;$$;
+select set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000011',true);
+select public.answer_alarm(current_setting('raices.alarm')::uuid,'Voy en camino');
+do $$begin
+ if not exists(select from public.family_alarms where status='atendida') then raise exception 'Falta confirmación';end if;
+end;$$;
+reset role;
+insert into storage.objects(bucket_id,name,metadata)
+select 'raices-evidence',current_setting('raices.home')||'/10000000-0000-0000-0000-000000000012/20000000-0000-0000-0000-000000000001.jpg','{"size":1024,"mimetype":"image/jpeg"}';
+set local role authenticated;
+select set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000012',true);
+select public.record_operation('20000000-0000-0000-0000-000000000001',current_setting('raices.home')::uuid,'aporte',40000,'Otros','Ficticio','factura_oficial','',true);
+select public.record_operation('20000000-0000-0000-0000-000000000001',current_setting('raices.home')::uuid,'aporte',40000,'Otros','Ficticio','factura_oficial','',true);
+do $$begin
+ if (select sum(amount) from public.household_movements)<>40000 or (select sum(amount_cop) from public.personal_transactions)<>40000 then raise exception 'Duplicado';end if;
+end;$$;
+reset role;
+update public.receipts set evidence_expires_at=now()-interval '1 day',hold_evidence=true;
+do $$begin
+ if exists(select from public.cleanup_candidates(false)) then raise exception 'Retención ignorada';end if;
+end;$$;
 rollback;
